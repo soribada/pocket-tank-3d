@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>포켓 탱크 3D: 리얼 배틀 (Pocket Tank 3D: Real Battle)</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121c27'/%3E%3Ctext x='32' y='42' font-family='sans-serif' font-size='28' font-weight='900' text-anchor='middle' fill='%23f4a62a'%3EPT%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="정통 턴제 포병 액션의 전략적 손맛을 한 손 슬링샷 조작과 실시간 3D 지형 파괴, 근거리 자동 합류 멀티플레이로 재해석한 3D 아케이드 배틀 게임"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles/main.css" />
+  </head>
+  <body>
+    <main id="app" aria-label="포켓 탱크 3D: 리얼 배틀">
+      <h1 class="sr-only">포켓 탱크 3D: 리얼 배틀 (Pocket Tank 3D: Real Battle)</h1>
+
+      <!-- 3D Battle Viewport (touch-action: none isolated strictly here) -->
+      <div id="battle-stage" class="battle-stage">
+        <canvas id="battle-canvas" aria-label="3D 전장 캔버스"></canvas>
+
+        <!-- Dynamic World-to-Screen Tank Floating Plates & Damage Floaters -->
+        <div id="world-labels-layer" class="world-labels-layer" aria-hidden="true"></div>
+
+        <!-- Slingshot Aiming Overlay SVG (pull line, angle/power ring) -->
+        <svg id="slingshot-overlay" class="slingshot-overlay" aria-hidden="true"></svg>
+
+        <!-- Off-screen Enemy Edge Indicator -->
+        <button
+          id="enemy-edge-indicator"
+          class="enemy-edge-indicator hidden"
+          type="button"
+          title="적 전차 위치 확인"
+        >
+          <span id="enemy-edge-text">적 탱크 ▶ 380m</span>
+        </button>
+
+        <!-- Drop-in Multiplayer / Weather / Synergy Toast Layer -->
+        <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+        <!-- Battle HUD -->
+        <div id="battle-hud" class="battle-hud hidden"></div>
+      </div>
+
+      <!-- Hangar Fixed Viewport Overlay (Scroll isolated strictly to .modal-scroll) -->
+      <section id="hangar-overlay" class="fixed-screen-overlay" aria-label="전차 격납고"></section>
+
+      <!-- 360° Tank Detail Layer Popup -->
+      <section
+        id="tank-detail-modal"
+        class="fixed-screen-overlay modal-backdrop hidden"
+        aria-label="전차 상세 제원 및 360도 뷰어"
+      ></section>
+
+      <!-- Mini League / Skins Modal -->
+      <section
+        id="league-modal"
+        class="fixed-screen-overlay modal-backdrop hidden"
+        aria-label="우리 반 · 가족 미니 리그"
+      ></section>
+
+      <!-- Battle Result & 15s Highlight Killcam Modal -->
+      <section
+        id="result-modal"
+        class="fixed-screen-overlay modal-backdrop hidden"
+        aria-label="전투 결과 및 하이라이트"
+      ></section>
+
+      <!-- Share Game with Friends Modal -->
+      <section
+        id="share-modal"
+        class="fixed-screen-overlay modal-backdrop hidden"
+        aria-label="친구에게 게임 공유하기"
+      ></section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -14,7 +14,8 @@ import { ShareContextInfo } from './ShareModal';
 import { PlayMode, TankDetailModal } from './TankDetailModal';
 import { TankViewer } from './TankViewer';
 import { enterLandscapeFullscreen } from './fullscreen';
-import { ICON, weaponIcon } from './icons';
+import { ICON } from './icons';
+import { weaponIcon } from './missileThumbs';
 
 export type MatchMode = 'solo_dropin' | 'local_2p';
 export type { PlayMode };
@@ -325,7 +326,7 @@ export class HangarUI {
           .map(
             (w) => `
           <li>
-            <span class="info-weapon-icon">${weaponIcon(w.warheadVisual)}</span>
+            <span class="info-weapon-icon">${weaponIcon(w)}</span>
             <span class="info-weapon-text"><strong>${w.name}</strong><small>${w.shortTag}</small></span>
           </li>`
           )

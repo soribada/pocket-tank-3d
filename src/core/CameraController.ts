@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fxSettings } from './fxSettings';
 
 export type CameraMode = 'full_stage' | 'tank_pan' | 'projectile_pan' | 'impact_hold' | 'manual_pan';
 
@@ -146,7 +147,7 @@ export class CameraController {
   }
 
   public triggerShake(amount: number): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+    if (!fxSettings.low) this.shakeIntensity = Math.max(this.shakeIntensity, amount);
   }
 
   private computeFullStageDistance(): number {

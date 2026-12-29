@@ -184,9 +184,9 @@
   text-align: left;
 }
 .weapon-btn.selected { border-color: var(--accent-amber); background: rgba(52, 44, 24, 0.94); }
-.weapon-icon { flex: 0 0 26px; color: #c8d4dd; }
-.weapon-btn.selected .weapon-icon { color: var(--accent-amber); }
-.weapon-icon svg { display: block; width: 26px; height: 26px; }
+.weapon-icon { flex: 0 0 52px; }
+.weapon-icon .missile-img { display: block; width: 52px; height: 26px; }
+.weapon-btn:disabled .missile-img { filter: grayscale(1); opacity: 0.5; }
 .weapon-text { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .weapon-text strong { font-size: 13px; line-height: 1.25; word-break: keep-all; }
 .weapon-text small { font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -289,8 +289,8 @@
   .weapon-text small { display: none; }
   /* Icon and ammo on the first line, the name gets the full width below */
   .weapon-btn { flex-wrap: wrap; align-content: center; gap: 2px 6px; padding: 5px 8px; }
-  .weapon-icon { flex-basis: 20px; }
-  .weapon-icon svg { width: 20px; height: 20px; }
+  .weapon-icon { flex-basis: 44px; }
+  .weapon-icon .missile-img { width: 44px; height: 22px; }
   .weapon-ammo { margin-left: auto; font-size: 13px; }
   .weapon-text { order: 3; flex: 1 0 100%; }
   .weapon-text strong { font-size: 12px; }
@@ -298,14 +298,75 @@
 @media (max-width: 385px) and (orientation: portrait) {
   .tel-range small { display: none; }
 }
-@media (max-height: 380px) {
+@media (max-height: 400px) {
   .hud-menu { width: 330px; }
   .hud-menu:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; }
   .hud-menu-zoom { grid-column: 1 / -1; }
 }
 /* The open test panel stays above toasts */
 .battle-hud:has(.qa-test-drawer:not(.hidden)) { z-index: 26; }
+@media (orientation: landscape) and (min-width: 661px) and (max-width: 780px) {
+  .weapon-btn { flex-wrap: wrap; align-content: center; gap: 0 6px; padding: 3px 8px; }
+  .weapon-icon { flex-basis: 40px; }
+  .weapon-icon .missile-img { width: 40px; height: 20px; }
+  .weapon-ammo { margin-left: auto; font-size: 13px; line-height: 1.2; }
+  .weapon-text { order: 3; flex: 1 0 100%; }
+  .weapon-text strong { font-size: 12px; white-space: nowrap; }
+}
 @media (orientation: landscape) and (max-width: 660px) {
   .weapon-icon { display: none; }
   .weapon-text strong { word-break: normal; }
 }
+
+/* ---------- Action effects ---------- */
+.floating-combat-text.damage { font-size: var(--dmg-size, 30px); -webkit-text-stroke: 1px rgba(20, 8, 4, 0.7); animation-name: damagePop; }
+@keyframes damagePop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(2.1); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(0.92); }
+  20% { transform: translate(-50%, -50%) scale(1.06); }
+  60% { opacity: 1; transform: translate(-50%, -62%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -140%) scale(1); }
+}
+.ult-cutin {
+  position: absolute;
+  top: 84px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 8px 16px;
+  color: #fff;
+  background: linear-gradient(90deg, transparent, rgba(8, 13, 19, 0.88) 22%, rgba(8, 13, 19, 0.88) 78%, transparent);
+  border-block: 2px solid var(--ult);
+  border-image: linear-gradient(90deg, transparent, var(--ult) 30%, var(--ult) 70%, transparent) 1;
+  pointer-events: none;
+  animation: ultCutin 1.05s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+.ult-cutin.from-right { animation-name: ultCutinRight; }
+.ult-cutin .missile-img { width: 108px; height: 54px; }
+.ult-cutin small { display: block; font-size: 13px; color: #d5dee6; }
+.ult-cutin strong { display: block; font-family: var(--font-display); font-size: 24px; line-height: 1.2; word-break: keep-all; }
+@keyframes ultCutin {
+  0% { opacity: 0; transform: translateX(-40%); }
+  18%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateX(12%); }
+}
+@keyframes ultCutinRight {
+  0% { opacity: 0; transform: translateX(40%); }
+  18%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateX(-12%); }
+}
+.screen-flash { position: absolute; inset: 0; pointer-events: none; animation: screenFlash 0.32s ease-out forwards; }
+@keyframes screenFlash { from { opacity: 0.42; } to { opacity: 0; } }
+@media (max-height: 420px) {
+  .ult-cutin { top: 62px; padding-block: 2px; }
+  .ult-cutin .missile-img { width: 84px; height: 42px; }
+  .ult-cutin strong { font-size: 20px; }
+}
+@media (max-width: 480px) and (orientation: portrait) {
+  .ult-cutin { top: 176px; }
+}
+.low-fx .ult-cutin, .low-fx .floating-combat-text.damage { animation-name: fxFadeOnly; }
+@keyframes fxFadeOnly { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }

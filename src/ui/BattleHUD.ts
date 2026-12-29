@@ -4,6 +4,7 @@ import {
   TANK_SPECS,
   TERRAIN_CONCEPTS,
   TankId,
+  WeaponSpec,
   TerrainConceptId,
   TerrainConceptSpec,
 } from '../entities/TankSpecs';
@@ -11,7 +12,9 @@ import { BattleTankEntity } from '../world/PhysicsSystem';
 import { WEATHER_META, WEATHER_ORDER, WeatherMeta, WeatherType } from '../world/WeatherSystem';
 import { PlayMode } from './TankDetailModal';
 import { enterLandscapeFullscreen } from './fullscreen';
-import { ICON, weaponIcon } from './icons';
+import { fxSettings, toggleLowFx } from '../core/fxSettings';
+import { ICON } from './icons';
+import { weaponIcon } from './missileThumbs';
 
 export interface MatchSummaryData {
   playerWon: boolean;
@@ -123,6 +126,8 @@ const QA_CHECKLIST_ITEMS: QACheckItem[] = [
   },
 ];
 
+const fxLabel = () => (fxSettings.low ? '효과 줄이기 켜짐' : '효과 줄이기 꺼짐');
+
 export class BattleHUD {
   private hudRoot: HTMLElement;
   private worldLabelsLayer: HTMLElement;
@@ -136,6 +141,8 @@ export class BattleHUD {
   private tankTagEls: [HTMLElement | null, HTMLElement | null] = [null, null];
   private doubleClaimed = false;
   private shownSummary: MatchSummaryData | null = null;
+  private liveTexts: { el: HTMLElement; x: number; y: number; half: number; h: number }[] = [];
+  private lastFlashAt = 0;
   private qaDrawerOpen = false;
   private freeFireActive = false;
   private checkedQaIds = new Set<string>();
@@ -304,6 +311,7 @@ export class BattleHUD {
         </div>
         <button id="hud-my-tank-btn" type="button">${ICON.target}내 전차 보기</button>
         <button id="hud-sound-btn" type="button">${ICON.sound}<span>효과음 켜짐</span></button>
+        <button id="hud-fx-btn" type="button" aria-pressed="${fxSettings.low}">${ICON.spark}<span>${fxLabel()}</span></button>
         <button id="hud-landscape-btn" class="touch-only" type="button">${ICON.rotate}가로 전체화면</button>
         <button id="hud-share-btn" type="button">${ICON.share}친구에게 공유</button>
         <button id="hud-back-btn" class="danger" type="button">${ICON.exit}격납고로 나가기</button>
@@ -541,6 +549,15 @@ export class BattleHUD {
         : `${ICON.sound}<span>효과음 켜짐</span>`;
     });
 
+    const fxBtn = this.hudRoot.querySelector<HTMLButtonElement>('#hud-fx-btn')!;
+    this.worldLabelsLayer.classList.toggle('low-fx', fxSettings.low);
+    fxBtn.addEventListener('click', () => {
+      const low = toggleLowFx();
+      fxBtn.setAttribute('aria-pressed', String(low));
+      fxBtn.querySelector('span')!.textContent = fxLabel();
+      this.worldLabelsLayer.classList.toggle('low-fx', low);
+    });
+
     this.hudRoot.querySelectorAll<HTMLButtonElement>('[data-stamp]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const st = btn.dataset.stamp;
@@ -755,7 +772,7 @@ export class BattleHUD {
             data-wslot="${slot}"
             ${isSealed || ammo === 0 ? 'disabled' : ''}
           >
-            <span class="weapon-icon">${weaponIcon(w.warheadVisual)}</span>
+            <span class="weapon-icon">${weaponIcon(w)}</span>
             <span class="weapon-text">
               <strong>${w.name}</strong>
               <small>${boosted ? '화력 1.3배' : w.shortTag}</small>
@@ -845,18 +862,61 @@ export class BattleHUD {
     worldPos: THREE.Vector3,
     text: string,
     color: string,
-    cameraCtrl: CameraController
+    cameraCtrl: CameraController,
+    damage = 0
   ): void {
     const proj = cameraCtrl.projectToScreen(worldPos, window.innerWidth, window.innerHeight);
     const el = document.createElement('div');
     el.className = 'floating-combat-text';
     el.textContent = text;
     el.style.color = color;
-    el.style.top = `${Math.max(70, Math.min(window.innerHeight - 130, proj.y))}px`;
+    if (damage > 0) {
+      el.classList.add('damage');
+      el.style.setProperty('--dmg-size', `${Math.round(Math.min(56, 24 + damage * 0.34))}px`);
+    }
     this.worldLabelsLayer.appendChild(el);
     const half = el.offsetWidth * 0.56 + 6; // the text pops to 112%
-    el.style.left = `${Math.max(half, Math.min(window.innerWidth - half, proj.x))}px`;
+    const x = Math.max(half, Math.min(window.innerWidth - half, proj.x));
+    const h = el.offsetHeight;
+    // Damage numbers sit above the fireball instead of covering it
+    let y = Math.max(70, Math.min(window.innerHeight - 130, proj.y - (damage > 0 ? 34 : 0)));
+    // Several messages often start at one spot: stack them upwards, or downwards when out of room
+    const live = this.liveTexts.filter((t) => t.el.isConnected);
+    const blocker = (at: number) =>
+      live.find((t) => Math.abs(t.x - x) < t.half + half && Math.abs(t.y - at) < (t.h + h) / 2);
+    let step = -1;
+    for (let i = 0, hit = blocker(y); hit && i < 8; i++, hit = blocker(y)) {
+      const next = hit.y + (step * (hit.h + h)) / 2 + step;
+      if (next < 60) step = 1;
+      else y = next;
+    }
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    this.liveTexts = [...live, { el, x, y, half, h }];
     setTimeout(() => el.remove(), 1280);
+  }
+
+  /** Name strip shown while a tank charges its ultimate weapon. */
+  public showUltimateCutIn(tank: BattleTankEntity, w: WeaponSpec): void {
+    this.worldLabelsLayer.querySelector('.ult-cutin')?.remove();
+    const el = document.createElement('div');
+    el.className = `ult-cutin ${tank.index === 1 ? 'from-right' : ''}`;
+    el.style.setProperty('--ult', w.color);
+    el.innerHTML = `${weaponIcon(w)}<div><small>${tank.spec.name}</small><strong>${w.name}</strong></div>`;
+    this.worldLabelsLayer.appendChild(el);
+    setTimeout(() => el.remove(), 1080);
+  }
+
+  /** One soft flash for ultimates and kills, never more than about one per second. */
+  public flashScreen(color: string): void {
+    const now = performance.now();
+    if (fxSettings.low || now - this.lastFlashAt < 900) return;
+    this.lastFlashAt = now;
+    const el = document.createElement('div');
+    el.className = 'screen-flash';
+    el.style.background = color;
+    this.worldLabelsLayer.appendChild(el);
+    setTimeout(() => el.remove(), 340);
   }
 
   public showToast(message: string, isBungee: boolean = false): void {

@@ -20,7 +20,37 @@ export class SoundManager {
     return this.muted;
   }
 
-  public playFire(): void {
+  /** Single gliding tone. */
+  private playSweep(type: OscillatorType, from: number, to: number, dur: number, volume: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, now);
+    osc.frequency.exponentialRampToValueAtTime(to, now + dur);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /** Rising whine while an ultimate charges. */
+  public playCharge(): void {
+    this.playSweep('sawtooth', 90, 720, 0.6, 0.12);
+    this.playSweep('sine', 180, 1440, 0.6, 0.12);
+  }
+
+  /** Deep boom for a destroyed tank. */
+  public playKill(): void {
+    this.playSweep('sine', 80, 18, 1.4, 0.5);
+    this.playNoiseBurst(1.3, 420, 0.4);
+  }
+
+  public playFire(heavy = false): void {
+    if (heavy) this.playSweep('sine', 110, 20, 0.7, 0.42);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;

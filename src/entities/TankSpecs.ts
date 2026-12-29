@@ -93,18 +93,6 @@ export type WeaponBehavior =
   | 'blackhole_pull'    // 발키리 호버 W2: 블랙홀 인력탄 (중력장 흡인 끌어당김 후 공간 붕괴 폭발)
   | 'valkyrie_airstrike'; // 발키리 호버 W3: 발키리 편대 공습 (전술 스텔스기 횡단 비행 + 4연속 폭격)
 
-export type WarheadVisualType =
-  | 'ap_shell'
-  | 'drill_head'
-  | 'rocket_pod'
-  | 'plasma_bolt'
-  | 'bounce_disc'
-  | 'cryo_crystal'
-  | 'tesla_orb'
-  | 'heavy_siege'
-  | 'guided_fin'
-  | 'graviton_core';
-
 export interface WeaponSpec {
   id: string;
   slot: 1 | 2 | 3;
@@ -121,7 +109,6 @@ export interface WeaponSpec {
   windFactor: number;  // 바람 영향 배율 (기본 1.0, 플라즈마 0.2)
   speedScale: number;  // 초기 탄속 보정
   color: string;
-  warheadVisual: WarheadVisualType;
   behavior: WeaponBehavior;
 }
 
@@ -216,7 +203,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 1.0,
         color: '#f59e0b',
-        warheadVisual: 'ap_shell',
         behavior: 'standard_ap',
       },
       {
@@ -234,7 +220,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 1.0,
         color: '#fbbf24',
-        warheadVisual: 'ap_shell',
         behavior: 'spread_3',
       },
       {
@@ -253,7 +238,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.05,
         speedScale: 0.96,
         color: '#ef4444',
-        warheadVisual: 'heavy_siege',
         behavior: 'mega_he',
       },
     ],
@@ -288,7 +272,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 0.98,
         color: '#facc15',
-        warheadVisual: 'drill_head',
         behavior: 'drill_dig',
       },
       {
@@ -306,7 +289,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.08,
         speedScale: 0.94,
         color: '#d97706',
-        warheadVisual: 'drill_head',
         behavior: 'quake_cascade',
       },
       {
@@ -324,7 +306,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 1.02,
         color: '#38bdf8',
-        warheadVisual: 'heavy_siege',
         behavior: 'shockwave_push',
       },
     ],
@@ -358,7 +339,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.08,
         speedScale: 1.02,
         color: '#fb923c',
-        warheadVisual: 'rocket_pod',
         behavior: 'twin_rocket',
       },
       {
@@ -377,7 +357,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.05,
         speedScale: 1.0,
         color: '#f97316',
-        warheadVisual: 'rocket_pod',
         behavior: 'meteor_split_5',
       },
       {
@@ -395,7 +374,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 0.98,
         color: '#ef4444',
-        warheadVisual: 'rocket_pod',
         behavior: 'napalm_burn',
       },
     ],
@@ -429,7 +407,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.2,
         speedScale: 1.14,
         color: '#38bdf8',
-        warheadVisual: 'plasma_bolt',
         behavior: 'plasma_low_wind',
       },
       {
@@ -447,7 +424,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.6,
         speedScale: 1.04,
         color: '#22d3ee',
-        warheadVisual: 'bounce_disc',
         behavior: 'ricochet_2',
       },
       {
@@ -466,7 +442,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.35,
         speedScale: 1.05,
         color: '#7dd3fc',
-        warheadVisual: 'plasma_bolt',
         behavior: 'orbital_laser',
       },
     ],
@@ -500,7 +475,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.95,
         speedScale: 1.0,
         color: '#67e8f9',
-        warheadVisual: 'cryo_crystal',
         behavior: 'cryo_slow',
       },
       {
@@ -518,7 +492,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.95,
         speedScale: 1.0,
         color: '#38bdf8',
-        warheadVisual: 'cryo_crystal',
         behavior: 'freeze_jitter',
       },
       {
@@ -537,7 +510,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.9,
         speedScale: 1.0,
         color: '#a5f3fc',
-        warheadVisual: 'cryo_crystal',
         behavior: 'icicle_rain_3',
       },
     ],
@@ -571,7 +543,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.9,
         speedScale: 1.03,
         color: '#38bdf8',
-        warheadVisual: 'tesla_orb',
         behavior: 'arc_homing',
       },
       {
@@ -589,7 +560,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.95,
         speedScale: 1.02,
         color: '#f59e0b',
-        warheadVisual: 'tesla_orb',
         behavior: 'emp_seal',
       },
       {
@@ -608,7 +578,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.9,
         speedScale: 1.04,
         color: '#fde047',
-        warheadVisual: 'tesla_orb',
         behavior: 'thunder_synergy',
       },
     ],
@@ -642,7 +611,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.05,
         speedScale: 0.98,
         color: '#fb923c',
-        warheadVisual: 'heavy_siege',
         behavior: 'siege_hop',
       },
       {
@@ -661,7 +629,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.0,
         speedScale: 1.02,
         color: '#f59e0b',
-        warheadVisual: 'heavy_siege',
         behavior: 'carpet_cluster_6',
       },
       {
@@ -679,7 +646,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 1.08,
         speedScale: 0.95,
         color: '#ef4444',
-        warheadVisual: 'heavy_siege',
         behavior: 'bunker_buster',
       },
     ],
@@ -714,7 +680,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.55,
         speedScale: 1.04,
         color: '#10b981',
-        warheadVisual: 'guided_fin',
         behavior: 'laser_dive',
       },
       {
@@ -732,7 +697,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.7,
         speedScale: 1.02,
         color: '#34d399',
-        warheadVisual: 'graviton_core',
         behavior: 'blackhole_pull',
       },
       {
@@ -751,7 +715,6 @@ export const TANK_SPECS: TankSpec[] = [
         windFactor: 0.65,
         speedScale: 1.04,
         color: '#6ee7b7',
-        warheadVisual: 'guided_fin',
         behavior: 'valkyrie_airstrike',
       },
     ],

@@ -20,7 +20,11 @@ export interface BuiltTankRig {
   setDestroyed: (destroyed: boolean) => void;
   setBarrelElevation: (rad: number) => void;
   setFacing: (dir: 1 | -1) => void;
-  triggerRecoil: () => void;
+  /** strength 1 = basic shot; heavier shots rock the whole hull harder. */
+  triggerRecoil: (strength?: number) => void;
+  /** Ammunition cook-off: throws the turret off the wreck. */
+  popTurret: () => void;
+  updateWreck: (dt: number, groundAt: (x: number) => number) => void;
   setWeatherSurface: (weather: 'clear' | 'sunset' | 'rainstorm' | 'blizzard') => void;
   updateAnimation: (dt: number, time: number, windStrength: number) => void;
 }
@@ -1160,8 +1164,13 @@ export function buildDetailedTank(
     gunPivot.rotation.z = clamped;
   };
 
-  const triggerRecoil = () => {
-    recoilOffset = tankId === 'goliath_siege' ? -0.52 : -0.38;
+  let rock = 0;
+  let turretVel: THREE.Vector2 | null = null;
+  const turretWorld = new THREE.Vector3();
+
+  const triggerRecoil = (strength = 1) => {
+    rock = strength;
+    recoilOffset = (tankId === 'goliath_siege' ? -0.52 : -0.38) * Math.min(1.25, strength);
     recoilVel = 1.75;
     antennaKick = 0.52;
   };
@@ -1227,8 +1236,33 @@ export function buildDetailedTank(
     accentMat.color.set(destroyed ? '#1f1c1a' : accentPaint);
     glowMat.emissiveIntensity = destroyed ? 0 : 1.08;
     turretGroup.rotation.set(destroyed ? 0.12 : 0, 0, destroyed ? 0.16 : 0);
-    turretGroup.position.y = destroyed ? 1.1 : 1.02;
+    turretGroup.position.set(-0.08, destroyed ? 1.1 : 1.02, 0);
+    turretGroup.visible = true;
+    turretVel = null;
+    rock = 0;
+    hullGroup.rotation.z = 0;
+    hullGroup.position.x = 0;
     if (destroyed) gunPivot.rotation.z = -0.18;
+  };
+
+  const popTurret = () => {
+    turretVel = new THREE.Vector2(-2.6, 10.5);
+  };
+
+  const updateWreck = (dt: number, groundAt: (x: number) => number) => {
+    if (!turretVel) return;
+    turretVel.y -= 15 * dt;
+    turretGroup.position.x += turretVel.x * dt;
+    turretGroup.position.y += turretVel.y * dt;
+    turretGroup.rotation.z += 4.4 * dt; // about one full flip before it lands
+    turretGroup.getWorldPosition(turretWorld);
+    if (turretWorld.y < -3) {
+      turretGroup.visible = false;
+      turretVel = null;
+    } else if (turretVel.y < 0 && turretWorld.y <= groundAt(turretWorld.x) + 0.35) {
+      turretGroup.rotation.z = 0.42;
+      turretVel = null;
+    }
   };
 
   const updateAnimation = (dt: number, time: number, windStrength: number) => {
@@ -1242,6 +1276,12 @@ export function buildDetailedTank(
       }
       recoilGroup.position.x = recoilOffset;
     }
+
+    // Hull rocks back on its suspension, then settles
+    rock *= Math.exp(-6.5 * dt);
+    if (rock < 0.004) rock = 0;
+    hullGroup.rotation.z = facingDir * rock * 0.11;
+    hullGroup.position.x = -facingDir * rock * 0.2;
 
     antennaKick *= Math.exp(-4.5 * dt);
     const windBend = windStrength * 0.07 * facingDir;
@@ -1311,6 +1351,8 @@ export function buildDetailedTank(
     setBarrelElevation,
     setFacing,
     triggerRecoil,
+    popTurret,
+    updateWreck,
     setWeatherSurface,
     updateAnimation,
   };

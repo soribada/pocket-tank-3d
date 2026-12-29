@@ -1,6 +1,7 @@
 import { disposeGeometries } from './dispose';
 import * as THREE from 'three';
 import { CameraController } from './CameraController';
+import { fxSettings } from './fxSettings';
 import { AimUpdatePayload, InputManager } from './InputManager';
 import { SoundManager } from './SoundManager';
 import {
@@ -50,6 +51,7 @@ interface RecordedShotRecord {
 }
 
 const TURN_TIME_LIMIT_SEC = 15.0;
+const SLOW_MOTION_SEC = 1.1;
 
 export class GameEngine {
   private renderer: THREE.WebGLRenderer;
@@ -74,6 +76,10 @@ export class GameEngine {
   private lastTickSecond = 15;
   private phase: TurnPhase = 'IDLE';
   private phaseTimer = 0;
+  /** Real seconds left of the hit freeze and of the kill slow motion. */
+  private hitStop = 0;
+  private hitStopCooldown = 0;
+  private slowMotion = 0;
   private freeFireMode = false;
 
   // Firing Telemetry State
@@ -189,6 +195,33 @@ export class GameEngine {
         onImpactFocus: (pos) => {
           // Shake / gentle pan ONLY — never zooms in!
           this.cameraCtrl.focusImpact(pos, true);
+        },
+        onFire: (w) => {
+          this.sound.playFire(w.slot === 3);
+          this.cameraCtrl.triggerShake(w.slot === 3 ? 0.6 : 0.22);
+        },
+        onUltimateCharge: (tank, w) => {
+          this.sound.playCharge();
+          this.hud.showUltimateCutIn(tank, w);
+        },
+        onUltimateBlast: (w) => {
+          this.cameraCtrl.triggerShake(1.25);
+          this.hud.flashScreen(w.color);
+        },
+        onDamage: (tank, amount, color) => {
+          this.hud.spawnFloatingWorldText(
+            new THREE.Vector3(tank.x, tank.y + 3.4, 0), `-${amount}`, color, this.cameraCtrl, amount
+          );
+          this.syncHUD();
+          this.buzz(tank.index === 0 ? Math.min(90, 25 + amount) : 25);
+          if (amount >= 15) this.freezeFrame(Math.min(0.1, 0.045 + amount * 0.0008));
+        },
+        onKill: () => {
+          this.sound.playKill();
+          this.cameraCtrl.triggerShake(1.5);
+          this.hud.flashScreen('#ffd9a0');
+          this.buzz([60, 50, 120]);
+          if (!fxSettings.low) this.slowMotion = SLOW_MOTION_SEC;
         },
       }
     );
@@ -385,10 +418,37 @@ export class GameEngine {
     }
   }
 
+  private buzz(pattern: number | number[]): void {
+    if (!fxSettings.low && !this.sound.muted) navigator.vibrate?.(pattern);
+  }
+
+  private freezeFrame(sec: number): void {
+    // Multi-hit weapons freeze once, not on every hit
+    if (fxSettings.low || this.hitStopCooldown > 0) return;
+    this.hitStop = sec;
+    this.hitStopCooldown = 0.5;
+  }
+
+  /** Battle time for this frame: frozen on a hit, slowed on a kill, otherwise real time. */
+  private scaleBattleTime(dt: number): number {
+    this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      return dt * 0.04;
+    }
+    if (this.slowMotion > 0) {
+      this.slowMotion -= dt;
+      const easeOut = Math.max(0, 1 - this.slowMotion / 0.3);
+      return dt * (0.28 + 0.72 * easeOut);
+    }
+    return dt;
+  }
+
   private handleResize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
+    this.projectiles.viewScale = w < h ? 1.4 : 1;
     this.input.forceCancelAim();
     this.cameraCtrl.resize(w, h, this.phase === 'IDLE' ? undefined : this.hud.getInsets());
   }
@@ -474,6 +534,7 @@ export class GameEngine {
     this.projectiles.clearActiveProjectiles();
     this.projectiles.clearAllHistory();
     this.physics.clearEffects();
+    this.hitStop = this.slowMotion = 0;
     this.dropIn.resetForNewMatch();
 
     while (this.tanksRootGroup.children.length > 0) {
@@ -768,7 +829,6 @@ export class GameEngine {
 
     this.projectiles.hideAimPreview();
     this.projectiles.hideHistoryGuide();
-    this.sound.playFire();
 
     const trailToUse: TrailOption['id'] =
       shooter.index === 0 ? this.currentConfig.trailId : 'standard';
@@ -835,7 +895,6 @@ export class GameEngine {
 
     setTimeout(() => {
       if (this.phase !== 'KILLCAM') return;
-      this.sound.playFire();
       this.physics.fireWeapon(
         shooter,
         rec.weapon,
@@ -983,12 +1042,14 @@ export class GameEngine {
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
 
-      this.terrain.update(dt, elapsed);
+      const battleDt = this.scaleBattleTime(dt);
+
+      this.terrain.update(battleDt, elapsed);
       this.weather.update(dt);
       this.input.updateJitter(dt);
 
       if (this.tanks && this.phase !== 'IDLE') {
-        this.physics.update(dt, elapsed, this.tanks, this.currentConfig.trailId);
+        this.physics.update(battleDt, elapsed, this.tanks, this.currentConfig.trailId);
 
         if (this.phase === 'AIM') {
           if (!this.freeFireMode) {
@@ -1069,7 +1130,7 @@ export class GameEngine {
             this.cameraCtrl.trackProjectile(this.projectiles.activeProjectiles[0].position);
           } else if (!this.physics.hasPendingActions()) {
             this.phaseTimer += dt;
-            if (this.phaseTimer > 1.35 && this.lastMatchSummary) {
+            if (this.phaseTimer > 2.2 && this.lastMatchSummary) {
               this.phaseTimer = 0;
               this.phase = 'ENDED';
               this.hud.showResultModal(this.lastMatchSummary);

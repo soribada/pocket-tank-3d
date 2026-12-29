@@ -1,6 +1,6 @@
 import { TankId, TankSpec, getTankSpecById } from '../entities/TankSpecs';
 import { TankViewer } from './TankViewer';
-import { weaponIcon } from './icons';
+import { weaponIcon } from './missileThumbs';
 
 export type PlayMode = 'real' | 'test';
 
@@ -78,7 +78,7 @@ export class TankDetailModal {
               <span class="weapon-slot-badge ${badgeClass}">SLOT ${w.slot} · ${w.slotLabel}</span>
               <span style="font-size:11.5px;color:var(--accent-amber);font-weight:700;">${w.shortTag}</span>
             </div>
-            <h4 class="weapon-detail-name"><span class="info-weapon-icon">${weaponIcon(w.warheadVisual)}</span>${w.name}</h4>
+            <h4 class="weapon-detail-name"><span class="info-weapon-icon">${weaponIcon(w)}</span>${w.name}</h4>
             ${actionBadge}
             <p class="weapon-detail-desc">${w.description}</p>
             <div class="weapon-metrics-row">

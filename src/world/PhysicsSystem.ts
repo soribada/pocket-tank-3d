@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { BuiltTankRig } from '../entities/TankModelBuilder';
-import { ActiveProjectile, ProjectileManager, TRAIL_POINTS } from '../entities/Projectile';
+import { ActiveProjectile, launchGrowth, ProjectileManager, TRAIL_POINTS } from '../entities/Projectile';
 import { TankSpec, TrailOption, WeaponSpec } from '../entities/TankSpecs';
+import { elementOf } from '../entities/WeaponStyle';
+import { disposeGeometries } from '../core/dispose';
 import { ExplosionFX } from './ExplosionFX';
 import { MAX_X, MIN_X, TerrainSystem, WATER_LEVEL } from './TerrainSystem';
 import { WeatherSystem } from './WeatherSystem';
 
 export const GRAVITY = -24.0;
+/** Seconds an ultimate weapon charges before it leaves the barrel. */
+const ULTIMATE_CHARGE = 0.6;
 
 export interface BattleTankEntity {
   index: number; // 0 or 1
@@ -52,6 +56,11 @@ export interface PhysicsCallbacks {
   onBungeeSplash: (tank: BattleTankEntity) => void;
   onFloatingText: (worldPos: THREE.Vector3, text: string, color: string) => void;
   onImpactFocus: (worldPos: THREE.Vector3) => void;
+  onFire: (weapon: WeaponSpec) => void;
+  onUltimateCharge: (shooter: BattleTankEntity, weapon: WeaponSpec) => void;
+  onUltimateBlast: (weapon: WeaponSpec) => void;
+  onDamage: (tank: BattleTankEntity, amount: number, color: string) => void;
+  onKill: (tank: BattleTankEntity) => void;
 }
 
 export class PhysicsSystem {
@@ -84,12 +93,15 @@ export class PhysicsSystem {
   }
 
   public clearEffects(): void {
-    for (const fx of this.effects) {
-      this.fxGroup.remove(fx.mesh);
-    }
+    for (const fx of this.effects) this.removeEffect(fx);
     this.effects = [];
     this.scheduledSpawns = [];
     this.fx.clear();
+  }
+
+  private removeEffect(fx: VisualEffectItem): void {
+    this.fxGroup.remove(fx.mesh);
+    disposeGeometries(fx.mesh);
   }
 
   public hasPendingActions(): boolean {
@@ -188,7 +200,36 @@ export class PhysicsSystem {
     }
   }
 
+  /** Ultimates charge at the muzzle first; everything else fires at once. */
   public fireWeapon(
+    shooter: BattleTankEntity,
+    weapon: WeaponSpec,
+    worldLaunchAngleRad: number,
+    power01: number,
+    trailId: TrailOption['id']
+  ): void {
+    if (weapon.slot !== 3) {
+      this.launch(shooter, weapon, worldLaunchAngleRad, power01, trailId);
+      return;
+    }
+    this.callbacks.onUltimateCharge(shooter, weapon);
+    const muzzle = new THREE.Vector3();
+    this.effects.push({
+      mesh: new THREE.Object3D(),
+      age: 0,
+      maxAge: ULTIMATE_CHARGE,
+      update: (_dt, t) => {
+        shooter.rig.muzzlePoint.getWorldPosition(muzzle);
+        this.fx.charge(muzzle, weapon.color, t);
+      },
+    });
+    this.scheduledSpawns.push({
+      delay: ULTIMATE_CHARGE,
+      action: () => this.launch(shooter, weapon, worldLaunchAngleRad, power01, trailId),
+    });
+  }
+
+  private launch(
     shooter: BattleTankEntity,
     weapon: WeaponSpec,
     worldLaunchAngleRad: number,
@@ -203,7 +244,9 @@ export class PhysicsSystem {
     const vx = Math.cos(worldLaunchAngleRad) * baseSpeed;
     const vy = Math.sin(worldLaunchAngleRad) * baseSpeed;
 
-    shooter.rig.triggerRecoil();
+    this.callbacks.onFire(weapon);
+    shooter.rig.triggerRecoil(weapon.slot === 3 ? 1.7 : 1);
+    this.fx.groundDust(shooter.x, shooter.y, weapon.slot === 3);
     const muzzleDir = new THREE.Vector3(vx, vy, 0).normalize();
     this.fx.muzzleBlast(muzzleWorld, muzzleDir, weapon.color, weapon.slot === 3);
 
@@ -227,6 +270,7 @@ export class PhysicsSystem {
         delay: 0.19,
         action: () => {
           if (!shooter.alive) return;
+          this.callbacks.onFire(weapon);
           shooter.rig.triggerRecoil();
           const m2 = new THREE.Vector3();
           shooter.rig.muzzlePoint.getWorldPosition(m2);
@@ -325,6 +369,7 @@ export class PhysicsSystem {
         this.wrecks.set(tank.rig, wrecked);
         tank.rig.setDestroyed(wrecked);
       }
+      if (wrecked) tank.rig.updateWreck(dt, (x) => this.terrain.getHeightAt(x));
       // A wreck keeps falling and settling like a live tank until it has sunk
       const sunk = tank.y <= WATER_LEVEL - 0.5;
       if (!tank.alive && (!wrecked || sunk)) continue;
@@ -406,9 +451,10 @@ export class PhysicsSystem {
       const prevVy = p.velocity.y;
 
       if (p.spinPart) {
-        if (p.weapon.warheadVisual === 'bounce_disc') p.spinPart.rotation.z -= dt * 18;
+        if (p.spinAxis === 'z') p.spinPart.rotation.z -= dt * 18;
         else p.spinPart.rotation.x += dt * 16;
       }
+      p.mesh.scale.setScalar(p.modelScale * launchGrowth(p.age));
 
       // Plasma Bolt periodic electromagnetic wake rings
       if (p.weapon.behavior === 'plasma_low_wind' && Math.random() < 0.35) {
@@ -511,9 +557,10 @@ export class PhysicsSystem {
       this.fx.trail(
         tailFrom,
         p.position.clone().addScaledVector(p.velocity, p.tailOffset / speed),
+        elementOf(p.weapon.behavior),
         p.isRocket,
         p.exhaustColor,
-        p.modelScale / 1.75,
+        p.modelScale / 2.1,
         p.customTrail
       );
 
@@ -588,7 +635,7 @@ export class PhysicsSystem {
       const t = Math.min(1, fx.age / fx.maxAge);
       fx.update(dt, t);
       if (fx.age >= fx.maxAge) {
-        this.fxGroup.remove(fx.mesh);
+        this.removeEffect(fx);
         this.effects.splice(i, 1);
       }
     }
@@ -831,13 +878,7 @@ export class PhysicsSystem {
               const dist = Math.abs(t.x - impactPos.x);
               if (dist <= w.blastRadius * 1.05) {
                 const burnDmg = 12;
-                t.hp = Math.max(0, t.hp - burnDmg);
-                this.callbacks.onFloatingText(
-                  new THREE.Vector3(t.x, t.y + 2.4, 0),
-                  `🔥 -${burnDmg}`,
-                  '#fb923c'
-                );
-                if (t.hp <= 0) t.alive = false;
+                this.damageTank(t, burnDmg, '#fb923c');
               }
             }
           },
@@ -857,6 +898,33 @@ export class PhysicsSystem {
     }
   }
 
+  private damageTank(tank: BattleTankEntity, amount: number, color: string): void {
+    tank.hp = Math.max(0, tank.hp - amount);
+    this.callbacks.onDamage(tank, amount, color);
+    if (tank.hp > 0) return;
+
+    tank.alive = false;
+    const center = new THREE.Vector3(tank.x, tank.y + 0.9, 0);
+    this.spawnExplosionSphere(center, 3.8, '#ef4444');
+    this.spawnBlastWave(center, 7, '#ffb469');
+    this.callbacks.onKill(tank);
+    // The ammunition cooks off a moment later and throws the turret
+    this.scheduledSpawns.push({
+      delay: 0.42,
+      action: () => {
+        if (tank.alive || tank.y <= WATER_LEVEL) return;
+        const pos = new THREE.Vector3(tank.x, tank.y + 1.2, 0);
+        tank.rig.popTurret();
+        this.spawnExplosionSphere(pos, 5, '#f97316');
+        this.fx.signature('fire', pos, 5, '#f97316');
+        this.fx.signature('kinetic', pos, 5, '#f97316');
+        this.spawnDebrisBurst(pos, '#f97316');
+        this.spawnBlastWave(pos, 10, '#ffd9a0');
+        this.callbacks.onExplosionSound(true);
+      },
+    });
+  }
+
   private applyBlastDamageOnly(
     impactPos: THREE.Vector3,
     w: WeaponSpec,
@@ -871,16 +939,7 @@ export class PhysicsSystem {
       if (dist <= effectiveRadius) {
         const falloff = Math.max(0.3, 1 - (dist / effectiveRadius) * 0.7);
         const rawDmg = Math.max(1, Math.round(w.damage * falloff * damageMultiplier));
-        tank.hp = Math.max(0, tank.hp - rawDmg);
-        this.callbacks.onFloatingText(
-          new THREE.Vector3(tank.x, tank.y + 2.5, 0),
-          `-${rawDmg}`,
-          '#facc15'
-        );
-        if (tank.hp <= 0) {
-          tank.alive = false;
-          this.spawnExplosionSphere(tankCenter, 3.4, '#ef4444');
-        }
+        this.damageTank(tank, rawDmg, '#facc15');
       }
     }
   }
@@ -896,6 +955,14 @@ export class PhysicsSystem {
     const craterRadius = w.behavior === 'drill_dig' ? w.blastRadius * 0.78 : w.blastRadius;
     this.terrain.deformCrater(impactPos.x, craterRadius, w.craterDepth);
 
+    const element = elementOf(w.behavior);
+    this.terrain.blastProps(impactPos.x, w.blastRadius * 1.5);
+    this.fx.signature(element, impactPos, w.blastRadius * (w.slot === 3 ? 0.95 : 0.75), w.color);
+    this.spawnBlastWave(impactPos, w.blastRadius * (w.slot === 3 ? 2.1 : 1.5), w.color);
+    if (element === 'electric') this.spawnArcStorm(impactPos, w.blastRadius);
+    if (element !== 'ice' && element !== 'gravity') this.spawnEmbers(impactPos.x, w.blastRadius);
+    if (w.slot === 3) this.callbacks.onUltimateBlast(w);
+
     for (const tank of tanks) {
       if (!tank.alive) continue;
       const tankCenter = new THREE.Vector3(tank.x, tank.y + 0.9, 0);
@@ -906,12 +973,7 @@ export class PhysicsSystem {
         const falloff = Math.max(0.28, 1 - (dist / effectiveRadius) * 0.72);
         const rawDmg = Math.round(w.damage * falloff * damageMultiplier);
 
-        tank.hp = Math.max(0, tank.hp - rawDmg);
-        this.callbacks.onFloatingText(
-          new THREE.Vector3(tank.x, tank.y + 2.5, 0),
-          `-${rawDmg}`,
-          rawDmg >= 55 ? '#ef4444' : '#f4a62a'
-        );
+        this.damageTank(tank, rawDmg, rawDmg >= 55 ? '#ff5a45' : '#ffc34d');
 
         const pushDir = tank.x >= impactPos.x ? 1 : -1;
         const pushStrength = w.knockback * falloff;
@@ -941,11 +1003,6 @@ export class PhysicsSystem {
             '⚡ EMP! 특수무기 봉인',
             '#f59e0b'
           );
-        }
-
-        if (tank.hp <= 0) {
-          tank.alive = false;
-          this.spawnExplosionSphere(tankCenter, 3.6, '#ef4444');
         }
       }
     }
@@ -1119,6 +1176,80 @@ export class PhysicsSystem {
     this.fx.explosion(pos, Math.max(1.2, maxRadius), colorHex, onGround);
   }
 
+  private waveTex: THREE.CanvasTexture | null = null;
+
+  /** Pressure front facing the camera: a soft-edged ring that races outwards. */
+  private spawnBlastWave(pos: THREE.Vector3, radius: number, colorHex: string): void {
+    if (!this.waveTex) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 127);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.62, 'rgba(255,255,255,0.03)');
+      g.addColorStop(0.9, 'rgba(255,255,255,0.8)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      this.waveTex = new THREE.CanvasTexture(c);
+    }
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.waveTex, color: colorHex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const wave = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    wave.position.set(pos.x, pos.y + 0.4, 2.5);
+    wave.scale.setScalar(0.1);
+    wave.renderOrder = 19;
+    this.fxGroup.add(wave);
+    this.effects.push({
+      mesh: wave,
+      age: 0,
+      maxAge: 0.42,
+      update: (_dt, t) => {
+        wave.scale.setScalar(radius * (1 - (1 - t) ** 3));
+        mat.opacity = (1 - t) * 0.85;
+      },
+    });
+  }
+
+  /** Lightning crawling over the ground after an electric hit. */
+  private spawnArcStorm(pos: THREE.Vector3, radius: number): void {
+    let next = 0;
+    this.effects.push({
+      mesh: new THREE.Object3D(),
+      age: 0,
+      maxAge: 0.7,
+      update: (dt) => {
+        next -= dt;
+        if (next > 0) return;
+        next = 0.045;
+        const x = pos.x + (Math.random() - 0.5) * radius * 2.2;
+        this.spawnElectricArc(
+          new THREE.Vector3(pos.x, pos.y + 1 + Math.random() * 2, 1.2),
+          new THREE.Vector3(x, this.terrain.getHeightAt(x) + 0.2, 1.2)
+        );
+      },
+    });
+  }
+
+  /** The crater keeps glowing and smoking for a while. */
+  private spawnEmbers(x: number, radius: number): void {
+    let budget = 0;
+    this.effects.push({
+      mesh: new THREE.Object3D(),
+      age: 0,
+      maxAge: 2.6,
+      update: (dt, t) => {
+        budget += dt * 16 * (1 - t);
+        for (; budget > 1; budget--) {
+          const ex = x + (Math.random() - 0.5) * radius;
+          const ey = this.terrain.getHeightAt(ex);
+          if (ey > WATER_LEVEL) this.fx.flame(ex, ey, 0.5);
+        }
+      },
+    });
+  }
+
   private spawnShockRing(pos: THREE.Vector3, radius: number, colorHex: string): void {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.84, 0.92, 48),
@@ -1226,7 +1357,7 @@ export class PhysicsSystem {
       emissiveIntensity: 0.9,
     });
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 20; i++) {
       const m = new THREE.Mesh(geo, i % 4 === 0 ? hotMat : mat);
       m.position.copy(pos);
       m.scale.set(0.6 + Math.random(), 0.5 + Math.random() * 0.8, 0.6 + Math.random());

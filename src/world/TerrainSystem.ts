@@ -20,6 +20,7 @@ interface SurfaceProp {
   x: number;
   y: number;
   z: number;
+  vx: number;
   vy: number;
   rotVel: THREE.Vector3;
   falling: boolean;
@@ -737,6 +738,7 @@ export class TerrainSystem {
         x,
         y: y + zCrown,
         z,
+        vx: 0,
         vy: 0,
         rotVel: new THREE.Vector3(
           (Math.random() - 0.5) * 4,
@@ -1127,6 +1129,20 @@ export class TerrainSystem {
     }
   }
 
+  /** Uproots trees, rocks and barriers near a detonation and throws them clear, toppling as they fly. */
+  public blastProps(centerX: number, radius: number): void {
+    for (const p of this.props) {
+      const dx = p.x - centerX;
+      if (p.splashed || Math.abs(dx) > radius) continue;
+      const dir = dx < 0 ? -1 : 1;
+      const power = 1 - (Math.abs(dx) / radius) * 0.6;
+      p.falling = true;
+      p.vx = dir * (3 + Math.random() * 4) * power;
+      p.vy = (6 + Math.random() * 5) * power;
+      p.rotVel.z = -dir * (2 + Math.random() * 2.5);
+    }
+  }
+
   public getHeightAt(x: number): number {
     if (x <= MIN_X) return this.heights[0];
     if (x >= MAX_X) return this.heights[SAMPLE_COUNT - 1];
@@ -1189,6 +1205,8 @@ export class TerrainSystem {
       if (!p.falling || p.splashed) continue;
       p.vy -= 22 * dt;
       p.y += p.vy * dt;
+      p.x += p.vx * dt;
+      p.mesh.position.x = p.x;
       p.mesh.rotation.x += p.rotVel.x * dt;
       p.mesh.rotation.y += p.rotVel.y * dt;
       p.mesh.rotation.z += p.rotVel.z * dt;
@@ -1201,6 +1219,7 @@ export class TerrainSystem {
         this.spawnWaterSplash(p.x, p.z, 0.9);
       } else if (p.y <= groundY) {
         p.y = groundY;
+        p.vx = 0;
         p.vy = 0;
         p.falling = false;
       }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fxSettings } from '../core/fxSettings';
 
 /**
  * GPU-instanced billboard particles for fire, smoke, dust and sparks (one draw call).
@@ -37,7 +38,7 @@ export interface ParticleInit {
   wind?: number;
 }
 
-const MAX = 1400;
+const MAX = 2400;
 const TEX = 256;
 
 /** 2x2 atlas of billowing puffs. R = density, G = light from above. */
@@ -222,6 +223,7 @@ export class ParticleFX {
 
   public emit(p: ParticleInit): void {
     if (this.count >= MAX) return;
+    if (fxSettings.low && p.life > 0.15 && Math.random() < 0.5) return;
     const i = this.count++;
     this.pos.set([p.x, p.y, p.z ?? 0], i * 3);
     this.vel.set([p.vx ?? 0, p.vy ?? 0, p.vz ?? 0], i * 3);

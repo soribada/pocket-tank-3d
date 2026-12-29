@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildMissileModel } from './MissileModelBuilder';
 import { TRAIL_OPTIONS, TrailOption, WeaponSpec } from './TankSpecs';
+import { missileLook } from './WeaponStyle';
 
 export interface ActiveProjectile {
   id: number;
@@ -10,6 +11,7 @@ export interface ActiveProjectile {
   velocity: THREE.Vector3;
   mesh: THREE.Group;
   spinPart?: THREE.Object3D;
+  spinAxis: 'x' | 'z';
   tailOffset: number;
   isRocket: boolean;
   modelScale: number;
@@ -35,9 +37,15 @@ export interface ActiveProjectile {
 /** Longest tracer line; its buffer is allocated once at this size. */
 export const TRAIL_POINTS = 28;
 
+/** Rounds leave the muzzle at barrel size and swell to full size right after. */
+export const launchGrowth = (age: number): number => 0.4 + 0.6 * Math.min(1, age / 0.18);
+
 export class ProjectileManager {
   public readonly group = new THREE.Group();
   public activeProjectiles: ActiveProjectile[] = [];
+
+  /** Portrait phones show the whole field very small, so rounds are drawn larger there. */
+  public viewScale = 1;
 
   private nextId = 1;
 
@@ -152,16 +160,12 @@ export class ProjectileManager {
     const trailOpt = TRAIL_OPTIONS.find((t) => t.id === trailId) ?? TRAIL_OPTIONS[0];
     const shellColor = trailId === 'standard' ? weapon.color : trailOpt.colorHex;
 
-    const model = buildMissileModel(
-      weapon.behavior === 'icicle_rain_3' && options?.isVerticalStrike
-        ? 'ice_spear'
-        : weapon.warheadVisual,
-      shellColor
-    );
+    const look = missileLook(weapon, Boolean(options?.isSubMunition), Boolean(options?.isVerticalStrike));
+    const model = buildMissileModel(weapon.behavior, shellColor, look.sub);
     const meshGroup = model.group;
     meshGroup.position.copy(origin);
-    const modelScale = options?.isSubMunition ? 1.25 : 1.75;
-    meshGroup.scale.setScalar(modelScale);
+    const modelScale = look.scale * this.viewScale;
+    meshGroup.scale.setScalar(modelScale * launchGrowth(0));
     meshGroup.rotation.z = Math.atan2(velocity.y, velocity.x);
 
     this.group.add(meshGroup);
@@ -185,6 +189,7 @@ export class ProjectileManager {
       velocity: velocity.clone(),
       mesh: meshGroup,
       spinPart: model.spin,
+      spinAxis: model.spinAxis ?? 'x',
       tailOffset: model.tailX * modelScale,
       isRocket: model.nozzleX !== undefined,
       modelScale,

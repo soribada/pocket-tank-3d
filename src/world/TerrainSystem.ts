@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { disposeGeometries } from '../core/dispose';
 import { TERRAIN_CONCEPTS, TerrainConceptId, TerrainConceptSpec, getTerrainConceptById } from '../entities/TankSpecs';
 
 export const BATTLEFIELD_WIDTH = 100; // 100m = 1000px scale
@@ -433,17 +434,23 @@ export class TerrainSystem {
 
     // Glowing molten magma rivers & cracks
     for (let i = 0; i < 36; i++) {
-      const x1 = (i * 67) % 256;
-      const y1 = (i * 97) % 256;
-      const grad = ctx.createRadialGradient(x1, y1, 2, x1, y1, 46);
-      grad.addColorStop(0, 'rgba(253, 224, 71, 0.92)');
-      grad.addColorStop(0.35, 'rgba(234, 88, 12, 0.78)');
-      grad.addColorStop(0.75, 'rgba(153, 27, 27, 0.35)');
-      grad.addColorStop(1, 'rgba(36, 11, 9, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(x1, y1, 46, 0, Math.PI * 2);
-      ctx.fill();
+      // Repeated one tile over in every direction so the pattern wraps without a seam
+      for (const ox of [-256, 0, 256]) {
+        for (const oy of [-256, 0, 256]) {
+          const x1 = ((i * 67) % 256) + ox;
+          const y1 = ((i * 97) % 256) + oy;
+          if (x1 < -46 || x1 > 302 || y1 < -46 || y1 > 302) continue;
+          const grad = ctx.createRadialGradient(x1, y1, 2, x1, y1, 46);
+          grad.addColorStop(0, 'rgba(253, 224, 71, 0.92)');
+          grad.addColorStop(0.35, 'rgba(234, 88, 12, 0.78)');
+          grad.addColorStop(0.75, 'rgba(153, 27, 27, 0.35)');
+          grad.addColorStop(1, 'rgba(36, 11, 9, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x1, y1, 46, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -496,9 +503,11 @@ export class TerrainSystem {
 
   private populateConceptProps(): void {
     while (this.propsGroup.children.length > 0) {
+      disposeGeometries(this.propsGroup.children[0]);
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
     while (this.seaPropsGroup.children.length > 0) {
+      disposeGeometries(this.seaPropsGroup.children[0]);
       this.seaPropsGroup.remove(this.seaPropsGroup.children[0]);
     }
     this.props = [];
@@ -561,7 +570,9 @@ export class TerrainSystem {
       const y = this.getHeightAt(x);
       if (y <= WATER_LEVEL + 1.0) continue;
 
-      const z = (i % 2 === 0 ? 1 : -1) * (2.1 + Math.random() * 3.3);
+      // Around the spawn points everything stands behind the tanks so nothing hides them
+      const nearSpawn = Math.abs(Math.abs(x) - 33) < 7;
+      const z = (i % 2 === 0 && !nearSpawn ? 1 : -1) * (2.1 + Math.random() * 3.3);
       let mesh: THREE.Object3D;
       let baseOffset = 0.2;
 
@@ -900,7 +911,9 @@ export class TerrainSystem {
       b = b * (1 - charFactor) + 0.06 * charFactor;
     }
 
-    out.push(r, g, b);
+    // Vertex colours are linear: deepen the picked tones so grass and rock do not look washed out
+    const e = concept === 'volcanic_caldera' ? 1 : 1.6;
+    out.push(r ** e, g ** e, b ** e);
   }
 
   private rebuildChunk(chunkIdx: number): void {

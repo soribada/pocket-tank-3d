@@ -413,8 +413,14 @@ export class InputManager {
     }
 
     // Position cleanly above the drag anchor (or tank if visible), clamped inside viewport
-    const anchorX = Math.max(120, Math.min(window.innerWidth - 120, this.dragStart.x));
-    const anchorY = Math.max(96, Math.min(window.innerHeight - 180, this.dragStart.y - 68));
+    // Upright phones have open sky under the top bar; there it never covers the predicted arc
+    const portrait = window.innerHeight > window.innerWidth;
+    const anchorX = portrait
+      ? (window.innerWidth - 56) / 2 // centred beside the right tool column
+      : Math.max(120, Math.min(window.innerWidth - 120, this.dragStart.x));
+    const anchorY = portrait
+      ? Math.max(150, window.innerHeight * 0.2)
+      : Math.max(96, Math.min(window.innerHeight - 180, this.dragStart.y - 68));
     this.floatingReadoutEl.style.left = `${anchorX}px`;
     this.floatingReadoutEl.style.top = `${anchorY}px`;
   }

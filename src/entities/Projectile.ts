@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildMissileModel } from './MissileModelBuilder';
 import { TRAIL_OPTIONS, TrailOption, WeaponSpec } from './TankSpecs';
 
 export interface ActiveProjectile {
@@ -9,7 +10,11 @@ export interface ActiveProjectile {
   velocity: THREE.Vector3;
   mesh: THREE.Group;
   spinPart?: THREE.Object3D;
-  ringPart?: THREE.Object3D;
+  tailOffset: number;
+  isRocket: boolean;
+  modelScale: number;
+  exhaustColor: string;
+  customTrail: boolean;
   trailPositions: THREE.Vector3[];
   trailLine: THREE.Line;
   bouncesLeft: number;
@@ -26,6 +31,9 @@ export interface ActiveProjectile {
   recordForHistory: boolean;
   recordedPath: THREE.Vector3[];
 }
+
+/** Longest tracer line; its buffer is allocated once at this size. */
+export const TRAIL_POINTS = 28;
 
 export class ProjectileManager {
   public readonly group = new THREE.Group();
@@ -144,187 +152,27 @@ export class ProjectileManager {
     const trailOpt = TRAIL_OPTIONS.find((t) => t.id === trailId) ?? TRAIL_OPTIONS[0];
     const shellColor = trailId === 'standard' ? weapon.color : trailOpt.colorHex;
 
-    const meshGroup = new THREE.Group();
+    const model = buildMissileModel(
+      weapon.behavior === 'icicle_rain_3' && options?.isVerticalStrike
+        ? 'ice_spear'
+        : weapon.warheadVisual,
+      shellColor
+    );
+    const meshGroup = model.group;
     meshGroup.position.copy(origin);
-
-    let spinPart: THREE.Object3D | undefined;
-    let ringPart: THREE.Object3D | undefined;
-
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      metalness: 0.82,
-      roughness: 0.24,
-    });
-    const chromeMat = new THREE.MeshStandardMaterial({
-      color: '#e2e8f0',
-      metalness: 0.9,
-      roughness: 0.18,
-    });
-    const glowMat = new THREE.MeshStandardMaterial({
-      color: shellColor,
-      emissive: shellColor,
-      emissiveIntensity: 1.15,
-      roughness: 0.2,
-    });
-
-    // Concept-matched 3D Warhead Models!
-    if (weapon.behavior === 'icicle_rain_3' && options?.isVerticalStrike) {
-      const iceSpear = new THREE.Mesh(
-        new THREE.ConeGeometry(0.42, 2.1, 6),
-        new THREE.MeshStandardMaterial({
-          color: '#bae6fd',
-          emissive: '#38bdf8',
-          emissiveIntensity: 0.75,
-          roughness: 0.12,
-          metalness: 0.3,
-        })
-      );
-      iceSpear.rotation.z = -Math.PI / 2;
-      meshGroup.add(iceSpear);
-    } else if (weapon.warheadVisual === 'drill_head') {
-      // Rotating 3D Tungsten Spiral Drill Warhead
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.55, 12), steelMat);
-      body.rotation.z = -Math.PI / 2;
-      body.position.x = -0.22;
-
-      const drillSpinner = new THREE.Group();
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.78, 12), chromeMat);
-      cone.rotation.z = -Math.PI / 2;
-      cone.position.x = 0.38;
-      drillSpinner.add(cone);
-      for (let r = 0; r < 2; r++) {
-        const spiral = new THREE.Mesh(new THREE.TorusGeometry(0.2 - r * 0.06, 0.032, 6, 14), glowMat);
-        spiral.rotation.y = Math.PI / 2;
-        spiral.rotation.x = 0.4;
-        spiral.position.x = 0.14 + r * 0.22;
-        drillSpinner.add(spiral);
-      }
-      meshGroup.add(body, drillSpinner);
-      spinPart = drillSpinner;
-    } else if (weapon.warheadVisual === 'rocket_pod' || weapon.warheadVisual === 'guided_fin') {
-      // Fin-Stabilized Tactical Rocket / Laser-Guided Canard Missile + Exhaust Flame
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.92, 12), chromeMat);
-      tube.rotation.z = -Math.PI / 2;
-      const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.42, 12), glowMat);
-      warhead.rotation.z = -Math.PI / 2;
-      warhead.position.x = 0.66;
-
-      const finGroup = new THREE.Group();
-      for (let f = 0; f < 4; f++) {
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.24), steelMat);
-        fin.position.x = -0.34;
-        fin.rotation.x = (f * Math.PI) / 2;
-        fin.translateZ(0.16);
-        finGroup.add(fin);
-      }
-      if (weapon.warheadVisual === 'guided_fin') {
-        for (let c = 0; c < 4; c++) {
-          const canard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, 0.18), glowMat);
-          canard.position.x = 0.25;
-          canard.rotation.x = (c * Math.PI) / 2 + Math.PI / 4;
-          canard.translateZ(0.14);
-          finGroup.add(canard);
-        }
-      }
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(0.14, 0.55, 10),
-        new THREE.MeshBasicMaterial({ color: shellColor, transparent: true, opacity: 0.9 })
-      );
-      flame.rotation.z = Math.PI / 2;
-      flame.position.x = -0.72;
-
-      meshGroup.add(tube, warhead, finGroup, flame);
-      spinPart = finGroup;
-    } else if (weapon.warheadVisual === 'plasma_bolt') {
-      // High-velocity Railgun Plasma Lance + Counter-rotating EM Rings
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 1.05, 12), glowMat);
-      core.rotation.z = -Math.PI / 2;
-      const rings = new THREE.Group();
-      const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.03, 8, 16), glowMat);
-      r1.rotation.y = Math.PI / 2;
-      const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.025, 8, 16), chromeMat);
-      r2.position.x = -0.25;
-      rings.add(r1, r2);
-      meshGroup.add(core, rings);
-      ringPart = rings;
-    } else if (weapon.warheadVisual === 'bounce_disc') {
-      // Gyroscopic Ricochet Energy Disc
-      const discGroup = new THREE.Group();
-      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 18), steelMat);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.055, 8, 20), glowMat);
-      rim.rotation.x = Math.PI / 2;
-      discGroup.add(disc, rim);
-      meshGroup.add(discGroup);
-      spinPart = discGroup;
-    } else if (weapon.warheadVisual === 'cryo_crystal') {
-      // Faceted Cryo Ice Crystal Warhead
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), glowMat);
-      crystal.scale.set(1.5, 0.85, 0.85);
-      const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.32, 0.028, 6, 14),
-        new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.7 })
-      );
-      meshGroup.add(crystal, halo);
-      ringPart = halo;
-    } else if (weapon.warheadVisual === 'tesla_orb' || weapon.warheadVisual === 'graviton_core') {
-      // Ball-Lightning Tesla Orb OR Dark Singularity Graviton Core
-      const isGraviton = weapon.warheadVisual === 'graviton_core';
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(0.28, 16, 16),
-        isGraviton
-          ? new THREE.MeshBasicMaterial({ color: '#090d16' })
-          : glowMat
-      );
-      const orbitGroup = new THREE.Group();
-      const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.036, 8, 20), glowMat);
-      const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.028, 8, 20), chromeMat);
-      ringB.rotation.x = Math.PI / 2;
-      orbitGroup.add(ringA, ringB);
-      meshGroup.add(sphere, orbitGroup);
-      ringPart = orbitGroup;
-    } else if (weapon.warheadVisual === 'heavy_siege') {
-      // Massive 240mm Siege Artillery Warhead
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.88, 16), steelMat);
-      body.rotation.z = -Math.PI / 2;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.235, 0.18, 16), glowMat);
-      band.rotation.z = -Math.PI / 2;
-      band.position.x = 0.12;
-      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.44, 16), glowMat);
-      nose.rotation.z = -Math.PI / 2;
-      nose.position.x = 0.65;
-      meshGroup.add(body, band, nose);
-    } else {
-      // Standard AP Sabot Shell with 4 Tail Fins
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.74, 14), steelMat);
-      body.rotation.z = -Math.PI / 2;
-      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.38, 14), glowMat);
-      nose.rotation.z = -Math.PI / 2;
-      nose.position.x = 0.55;
-      const fins = new THREE.Group();
-      for (let f = 0; f < 4; f++) {
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.2), chromeMat);
-        fin.position.x = -0.3;
-        fin.rotation.x = (f * Math.PI) / 2;
-        fin.translateZ(0.14);
-        fins.add(fin);
-      }
-      meshGroup.add(body, nose, fins);
-      spinPart = fins;
-    }
-
-    if (options?.isSubMunition) {
-      meshGroup.scale.setScalar(0.8);
-    } else {
-      meshGroup.scale.setScalar(1.12);
-    }
+    const modelScale = options?.isSubMunition ? 1.25 : 1.75;
+    meshGroup.scale.setScalar(modelScale);
+    meshGroup.rotation.z = Math.atan2(velocity.y, velocity.x);
 
     this.group.add(meshGroup);
 
-    const trailGeo = new THREE.BufferGeometry().setFromPoints([origin.clone(), origin.clone()]);
+    const trailGeo = new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: TRAIL_POINTS }, () => origin)
+    );
     const trailMat = new THREE.LineBasicMaterial({
       color: shellColor,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.3,
     });
     const trailLine = new THREE.Line(trailGeo, trailMat);
     this.group.add(trailLine);
@@ -336,8 +184,12 @@ export class ProjectileManager {
       position: origin.clone(),
       velocity: velocity.clone(),
       mesh: meshGroup,
-      spinPart,
-      ringPart,
+      spinPart: model.spin,
+      tailOffset: model.tailX * modelScale,
+      isRocket: model.nozzleX !== undefined,
+      modelScale,
+      exhaustColor: shellColor,
+      customTrail: trailId !== 'standard',
       trailPositions: [origin.clone()],
       trailLine,
       bouncesLeft: weapon.behavior === 'ricochet_2' ? 2 : 0,
@@ -434,18 +286,22 @@ export class ProjectileManager {
     if (proj.recordForHistory && proj.recordedPath.length >= 4) {
       this.commitHistoryPath(proj.ownerIndex, proj.recordedPath);
     }
+    this.disposeVisuals(proj);
+  }
+
+  private disposeVisuals(proj: ActiveProjectile): void {
     this.group.remove(proj.mesh);
     this.group.remove(proj.trailLine);
+    proj.mesh.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
     proj.trailLine.geometry.dispose();
     (proj.trailLine.material as THREE.Material).dispose();
   }
 
   public clearActiveProjectiles(): void {
     for (const p of this.activeProjectiles) {
-      this.group.remove(p.mesh);
-      this.group.remove(p.trailLine);
-      p.trailLine.geometry.dispose();
-      (p.trailLine.material as THREE.Material).dispose();
+      this.disposeVisuals(p);
     }
     this.activeProjectiles = [];
   }

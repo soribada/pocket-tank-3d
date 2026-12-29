@@ -12,6 +12,9 @@ import { TankStudioThumbnailGenerator } from '../entities/TankModelBuilder';
 import { WEATHER_META, WEATHER_ORDER, WeatherType } from '../world/WeatherSystem';
 import { ShareContextInfo } from './ShareModal';
 import { PlayMode, TankDetailModal } from './TankDetailModal';
+import { TankViewer } from './TankViewer';
+import { enterLandscapeFullscreen } from './fullscreen';
+import { ICON, weaponIcon } from './icons';
 
 export type MatchMode = 'solo_dropin' | 'local_2p';
 export type { PlayMode };
@@ -31,6 +34,8 @@ export class HangarUI {
   private container: HTMLElement;
   private leagueModalEl: HTMLElement;
   private detailModal: TankDetailModal;
+  private viewer: TankViewer | null = null;
+  private shownTank = '';
   private thumbGenerator = new TankStudioThumbnailGenerator();
 
   private selectedTankId: TankId;
@@ -47,18 +52,21 @@ export class HangarUI {
 
   private onDeployCallback: (cfg: HangarDeployConfig) => void;
   private onOpenShareCallback: (ctx: ShareContextInfo) => void;
+  private onToastCallback: (msg: string) => void;
 
   constructor(
     container: HTMLElement,
     detailContainer: HTMLElement,
     leagueModalEl: HTMLElement,
     onDeploy: (cfg: HangarDeployConfig) => void,
-    onOpenShare: (ctx: ShareContextInfo) => void
+    onOpenShare: (ctx: ShareContextInfo) => void,
+    onToast: (msg: string) => void
   ) {
     this.container = container;
     this.leagueModalEl = leagueModalEl;
     this.onDeployCallback = onDeploy;
     this.onOpenShareCallback = onOpenShare;
+    this.onToastCallback = onToast;
 
     const savedTank = localStorage.getItem('pt3d_last_tank') as TankId | null;
     this.selectedTankId =
@@ -115,6 +123,7 @@ export class HangarUI {
 
   public hide(): void {
     this.container.classList.add('hidden');
+    this.viewer?.stop();
   }
 
   public addCoins(amount: number): number {
@@ -153,335 +162,244 @@ export class HangarUI {
     this.onDeployCallback(this.getCurrentConfig());
   }
 
-  public render(): void {
-    const thumbs = this.thumbGenerator.generateAll(this.selectedSkinId);
-    const activeSpec = getTankSpecById(this.selectedTankId);
-    const isTest = this.playMode === 'test';
-
-    const cardsHtml = TANK_SPECS.map((tank) => {
-      const isSelected = tank.id === this.selectedTankId;
-      const thumbUrl = thumbs.get(tank.id) ?? '';
-
-      return `
-        <article
-          class="tank-card ${isSelected ? 'selected' : ''} ${isSelected && isTest ? 'selected-test' : ''}"
-          data-tank-card="${tank.id}"
-          id="hangar-card-${tank.id}"
-        >
-          <div class="tank-thumb-stage">
-            <span class="tank-class-tag">${tank.code} · ${tank.classTitle}</span>
-            ${
-              isSelected
-                ? `<span class="tank-selected-badge ${isTest ? 'test-badge' : ''}">${
-                    isTest ? '🧪 테스트 대기' : '출격 대기'
-                  }</span>`
-                : ''
-            }
-            <img class="tank-thumb-img" src="${thumbUrl}" alt="${tank.name} 3D 전차 썸네일" />
-            <button
-              type="button"
-              class="tank-detail-trigger"
-              data-open-detail="${tank.id}"
-            >
-              360° 상세 · 모드 선택
-            </button>
-          </div>
-
-          <div class="tank-card-body">
-            <div class="tank-title-row">
-              <h3 class="tank-name">${tank.index}. ${tank.name}</h3>
-              <span class="tank-code">${tank.maxHp} HP</span>
-            </div>
-            <p class="tank-summary">${tank.concept}</p>
-
-            <div class="stat-bars-compact">
-              <div class="stat-row">
-                <div class="stat-label-line"><span>화력</span><strong>${tank.stats.firepower}</strong></div>
-                <div class="stat-track"><div class="stat-fill crimson" style="width:${tank.stats.firepower}%"></div></div>
-              </div>
-              <div class="stat-row">
-                <div class="stat-label-line"><span>파괴</span><strong>${tank.stats.destruction}</strong></div>
-                <div class="stat-track"><div class="stat-fill" style="width:${tank.stats.destruction}%"></div></div>
-              </div>
-              <div class="stat-row">
-                <div class="stat-label-line"><span>체력</span><strong>${tank.stats.health}</strong></div>
-                <div class="stat-track"><div class="stat-fill olive" style="width:${tank.stats.health}%"></div></div>
-              </div>
-              <div class="stat-row">
-                <div class="stat-label-line"><span>정밀</span><strong>${tank.stats.precision}</strong></div>
-                <div class="stat-track"><div class="stat-fill cyan" style="width:${tank.stats.precision}%"></div></div>
-              </div>
-            </div>
-
-            <div class="weapon-tags-mini">
-              ${tank.weapons
-                .map((w) => `<span class="weapon-chip-mini">${w.slot}. ${w.name}</span>`)
-                .join('')}
-            </div>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    const terrainChipsHtml = [
-      { id: 'random', icon: '🎲', name: '랜덤 전장' },
-      ...TERRAIN_CONCEPTS.map((c) => ({ id: c.id, icon: c.icon, name: c.name })),
-    ]
-      .map(
-        (item) => `
-        <button
-          type="button"
-          class="terrain-pick-chip ${this.selectedTerrain === item.id ? 'active' : ''}"
-          data-terrain-pick="${item.id}"
-          id="hangar-terrain-${item.id}"
-        >
-          <span>${item.icon}</span>
-          <span>${item.name}</span>
-        </button>
-      `
-      )
-      .join('');
-
-    const skinOptionsHtml = CAMO_SKINS.map(
-      (s) => `<option value="${s.id}" ${s.id === this.selectedSkinId ? 'selected' : ''}>${s.name}</option>`
-    ).join('');
-
-    const trailOptionsHtml = TRAIL_OPTIONS.map(
-      (t) => `<option value="${t.id}" ${t.id === this.selectedTrailId ? 'selected' : ''}>${t.name}</option>`
-    ).join('');
-
-    const testWeatherChipsHtml = WEATHER_ORDER.map((w) => {
-      const m = WEATHER_META[w];
-      return `
-        <button
-          type="button"
-          class="test-weather-chip ${this.testInitialWeather === w ? 'active' : ''}"
-          data-test-weather="${w}"
-        >
-          ${m.icon} ${m.name}
-        </button>
-      `;
-    }).join('');
-
-    const testConfigBarHtml = isTest
-      ? `
-        <div id="hangar-test-config-bar" class="hangar-test-config-bar" role="region" aria-label="QA 테스트 전용 설정">
-          <div class="test-bar-left">
-            <span class="test-mode-pill-badge">🧪 QA 테스트 전용 UI 활성</span>
-            <span class="test-bar-explain">전투 화면에 [🧪 테스트 패널] · 전차/지형/날씨 즉시 변경 · 검증 체크리스트가 표시됩니다.</span>
-          </div>
-          <div class="test-bar-controls">
-            <button
-              type="button"
-              id="hangar-test-freefire-btn"
-              class="test-config-toggle ${this.testFreeFire ? 'on' : ''}"
-            >
-              🎯 시작 시 자유 사격: ${this.testFreeFire ? 'ON (연속 내 턴)' : 'OFF (15초 교대)'}
-            </button>
-            <div class="test-weather-strip">
-              <span style="font-size:11px;color:#8bf0b8;font-weight:700;">시작 날씨:</span>
-              ${testWeatherChipsHtml}
-            </div>
-          </div>
-        </div>
-      `
-      : '';
-
+  /** Builds the static frame once; the 3D canvas has to survive every later update. */
+  private buildShell(): void {
     this.container.innerHTML = `
-      <div class="overlay-shell">
-        <header class="overlay-header">
-          <div class="hangar-topbar">
-            <div class="brand-lockup">
-              <div class="brand-emblem">PT</div>
-              <div class="brand-titles">
-                <span class="brand-kicker">POCKET TANK 3D : REAL BATTLE</span>
-                <span class="brand-name">전술 3D 전차 격납고</span>
-              </div>
-            </div>
-
-            <!-- EXPLICIT REAL USER UI vs QA TEST UI ENVIRONMENT SWITCH -->
-            <div class="hangar-env-switch-wrap" role="group" aria-label="실제 유저 화면 또는 테스트 모드 선택">
-              <button
-                type="button"
-                id="play-mode-real-btn"
-                class="env-mode-btn ${!isTest ? 'active-real' : ''}"
-              >
-                <span>🎮 실전 유저 모드</span>
-                <small>실제 플레이 화면</small>
-              </button>
-              <button
-                type="button"
-                id="play-mode-test-btn"
-                class="env-mode-btn ${isTest ? 'active-test' : ''}"
-              >
-                <span>🧪 QA 테스트 모드</span>
-                <small>검증·샌드박스 UI</small>
-              </button>
-            </div>
-
-            <div class="hangar-meta-actions">
-              <div class="resource-chip" title="보유 전투 코인">
-                <span>🪙</span>
-                <span id="hangar-coin-count">${this.coins.toLocaleString()}</span>
-              </div>
-              <button id="open-league-btn" class="ghost-pill-btn" type="button">
-                <span>👑</span>
-                <span>미니 리그</span>
-              </button>
-              <button id="open-share-btn" class="ghost-pill-btn share-highlight-btn" type="button">
-                <span>📤</span>
-                <span>친구에게 공유</span>
-              </button>
-            </div>
+      <div class="hangar">
+        <header class="hangar-top">
+          <div class="brand-emblem" aria-hidden="true">PT</div>
+          <span class="hangar-title">포켓 탱크 3D</span>
+          <span id="hangar-test-badge" class="hud-test-mode-badge">TEST</span>
+          <div class="hangar-top-actions">
+            <span class="resource-chip" title="보유 전투 코인">🪙 <span id="hangar-coin-count"></span></span>
+            <button id="open-league-btn" class="icon-btn" type="button" aria-label="미니 리그">${ICON.trophy}</button>
+            <button id="open-share-btn" class="icon-btn" type="button" aria-label="친구에게 공유">${ICON.share}</button>
+            <button id="hangar-landscape-btn" class="icon-btn touch-only" type="button" aria-label="가로 전체화면">${ICON.rotate}</button>
           </div>
-
-          <div class="hangar-subbar">
-            <div class="mode-switch-group" role="group" aria-label="전투 매칭 방식 선택">
-              <button
-                type="button"
-                id="mode-solo-btn"
-                class="mode-switch-btn ${this.matchMode === 'solo_dropin' ? 'active' : ''}"
-              >
-                📡 즉시 시작 (AI + 근거리 합류)
-              </button>
-              <button
-                type="button"
-                id="mode-2p-btn"
-                class="mode-switch-btn ${this.matchMode === 'local_2p' ? 'active' : ''}"
-              >
-                👥 2인 교대 배틀
-              </button>
-            </div>
-
-            <div class="cosmetic-strip">
-              <label class="cosmetic-select-wrap">
-                <span>위장:</span>
-                <select id="skin-select" aria-label="전차 위장 스킨 선택">
-                  ${skinOptionsHtml}
-                </select>
-              </label>
-              <label class="cosmetic-select-wrap">
-                <span>궤적:</span>
-                <select id="trail-select" aria-label="포탄 궤적 이펙트 선택">
-                  ${trailOptionsHtml}
-                </select>
-              </label>
-            </div>
-          </div>
-
-          <div class="terrain-picker-bar" role="group" aria-label="전장 지형 컨셉 선택">
-            <span class="terrain-picker-label">전장 지형:</span>
-            <div class="terrain-picker-scroll">
-              ${terrainChipsHtml}
-            </div>
-          </div>
-
-          ${testConfigBarHtml}
         </header>
 
-        <div class="overlay-scroll">
-          <div class="tank-grid">
-            ${cardsHtml}
-          </div>
-        </div>
+        <section class="hangar-stage" aria-label="선택한 전차">
+          <canvas id="hangar-3d-canvas" class="hangar-canvas" aria-label="전차 3D 모델, 좌우로 끌어서 회전"></canvas>
+          <div class="hangar-stage-label" id="hangar-stage-label" aria-live="polite"></div>
+          <button id="hangar-prev-btn" class="stage-arrow prev" type="button" aria-label="이전 전차">${ICON.prev}</button>
+          <button id="hangar-next-btn" class="stage-arrow next" type="button" aria-label="다음 전차">${ICON.next}</button>
+          <button id="hangar-detail-btn" class="stage-detail" type="button">무기 상세</button>
+        </section>
 
-        <footer class="overlay-footer">
-          <div class="hangar-footer-inner">
-            <div class="selected-preview-text">
-              <span class="selected-preview-label">
-                ${
-                  isTest
-                    ? '🧪 [QA 테스트 모드] 전투 중 전차·지형·날씨 실시간 전환 및 체크리스트 UI가 함께 제공됩니다'
-                    : '🎮 [실전 유저 모드] 테스트 메뉴가 없는 실제 출시용 게임 화면 (턴 제한 15초 · 3턴 자동 기상 변화)'
-                }
-              </span>
-              <span class="selected-preview-name">${activeSpec.index}. ${activeSpec.name} — ${activeSpec.weapons
-                .map((w) => w.name)
-                .join(' / ')}</span>
-            </div>
-            <button
-              id="hangar-deploy-btn"
-              class="primary-deploy-btn ${isTest ? 'test-mode-cta' : ''}"
-              type="button"
-            >
-              <span>${isTest ? '🧪 테스트 모드로 출격하기' : '🎮 실전 배틀 출격하기'}</span>
-              <span>▶</span>
-            </button>
-          </div>
+        <div id="hangar-strip" class="hangar-strip" role="group" aria-label="전차 목록"></div>
+        <div id="hangar-info" class="hangar-info overlay-scroll"></div>
+
+        <footer class="hangar-foot">
+          <button id="hangar-settings-btn" class="setup-btn" type="button"></button>
+          <button id="hangar-deploy-btn" class="primary-deploy-btn" type="button">출격</button>
         </footer>
       </div>
+      <div id="hangar-sheet" class="sheet-backdrop hidden">
+        <div class="sheet" role="dialog" aria-label="출격 설정">
+          <header class="sheet-head">
+            <h2>출격 설정</h2>
+            <button id="hangar-sheet-close" class="icon-btn" type="button" aria-label="설정 닫기">${ICON.close}</button>
+          </header>
+          <div id="hangar-sheet-body" class="overlay-scroll sheet-body"></div>
+          <footer class="sheet-foot">
+            <button id="hangar-sheet-done" class="primary-deploy-btn" type="button">완료</button>
+          </footer>
+        </div>
+      </div>
     `;
+    const on = (sel: string, fn: () => void) =>
+      this.container.querySelector(sel)!.addEventListener('click', fn);
 
-    this.container.querySelector('#play-mode-real-btn')?.addEventListener('click', () => {
-      this.setPlayMode('real');
-    });
-    this.container.querySelector('#play-mode-test-btn')?.addEventListener('click', () => {
-      this.setPlayMode('test');
-    });
-
-    this.container.querySelector('#hangar-test-freefire-btn')?.addEventListener('click', () => {
-      this.testFreeFire = !this.testFreeFire;
-      this.render();
-    });
-
-    this.container.querySelectorAll<HTMLButtonElement>('[data-test-weather]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.testInitialWeather = btn.dataset.testWeather as WeatherType;
-        this.render();
-      });
-    });
-
-    this.container.querySelector('#mode-solo-btn')?.addEventListener('click', () => {
-      this.matchMode = 'solo_dropin';
-      this.render();
-    });
-    this.container.querySelector('#mode-2p-btn')?.addEventListener('click', () => {
-      this.matchMode = 'local_2p';
-      this.render();
-    });
-
-    const skinSelect = this.container.querySelector('#skin-select') as HTMLSelectElement | null;
-    skinSelect?.addEventListener('change', () => {
-      this.selectedSkinId = skinSelect.value;
-      this.render();
-    });
-
-    const trailSelect = this.container.querySelector('#trail-select') as HTMLSelectElement | null;
-    trailSelect?.addEventListener('change', () => {
-      this.selectedTrailId = trailSelect.value as TrailOption['id'];
-    });
-
-    this.container.querySelectorAll<HTMLButtonElement>('[data-terrain-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedTerrain = btn.dataset.terrainPick as TerrainConceptId | 'random';
-        this.render();
-      });
-    });
-
-    this.container.querySelectorAll<HTMLElement>('[data-tank-card]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const tankId = card.dataset.tankCard as TankId;
-        this.selectedTankId = tankId;
-        localStorage.setItem('pt3d_last_tank', tankId);
-        this.render();
-        this.detailModal.open(tankId, this.selectedSkinId, this.playMode);
-      });
-    });
-
-    this.container.querySelector('#open-league-btn')?.addEventListener('click', () => {
-      this.openLeagueModal();
-    });
-
-    this.container.querySelector('#open-share-btn')?.addEventListener('click', () => {
+    on('#open-league-btn', () => this.openLeagueModal());
+    on('#open-share-btn', () =>
       this.onOpenShareCallback({
         roomCode: this.roomCode,
-        selectedTankName: activeSpec.name,
-      });
+        selectedTankName: getTankSpecById(this.selectedTankId).name,
+      })
+    );
+    on('#hangar-landscape-btn', () => void enterLandscapeFullscreen(this.onToastCallback));
+    on('#hangar-prev-btn', () => this.stepTank(-1));
+    on('#hangar-next-btn', () => this.stepTank(1));
+    on('#hangar-detail-btn', () =>
+      this.detailModal.open(this.selectedTankId, this.selectedSkinId, this.playMode)
+    );
+    on('#hangar-deploy-btn', () => this.deployNow());
+
+    const sheet = this.container.querySelector('#hangar-sheet') as HTMLElement;
+    on('#hangar-settings-btn', () => sheet.classList.remove('hidden'));
+    on('#hangar-sheet-close', () => sheet.classList.add('hidden'));
+    on('#hangar-sheet-done', () => sheet.classList.add('hidden'));
+    sheet.addEventListener('click', (e) => {
+      if (e.target === sheet) sheet.classList.add('hidden');
+    });
+    sheet.querySelector('#hangar-sheet-body')!.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-set]');
+      if (btn) this.applySetting(btn.dataset.set!, btn.dataset.value ?? '');
+    });
+    this.container.querySelector('#hangar-strip')!.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-tank-card]');
+      if (btn) this.selectTank(btn.dataset.tankCard as TankId);
     });
 
-    this.container.querySelector('#hangar-deploy-btn')?.addEventListener('click', () => {
-      this.deployNow();
+    this.viewer = new TankViewer(
+      this.container.querySelector('#hangar-3d-canvas') as HTMLCanvasElement
+    );
+  }
+
+  private stepTank(delta: number): void {
+    const i = TANK_SPECS.findIndex((t) => t.id === this.selectedTankId);
+    this.selectTank(TANK_SPECS[(i + delta + TANK_SPECS.length) % TANK_SPECS.length].id);
+  }
+
+  private applySetting(key: string, value: string): void {
+    if (key === 'terrain') this.selectedTerrain = value as TerrainConceptId | 'random';
+    else if (key === 'match') this.matchMode = value as MatchMode;
+    else if (key === 'skin') this.selectedSkinId = value;
+    else if (key === 'trail') this.selectedTrailId = value as TrailOption['id'];
+    else if (key === 'mode') this.setPlayMode(value as PlayMode, false);
+    else if (key === 'freefire') this.testFreeFire = !this.testFreeFire;
+    else if (key === 'weather') this.testInitialWeather = value as WeatherType;
+    this.render();
+  }
+
+  public render(): void {
+    if (!this.viewer) this.buildShell();
+    const $ = (sel: string) => this.container.querySelector(sel) as HTMLElement;
+    const spec = getTankSpecById(this.selectedTankId);
+    const isTest = this.playMode === 'test';
+
+    const shown = `${this.selectedTankId}_${this.selectedSkinId}`;
+    if (shown !== this.shownTank) {
+      this.shownTank = shown;
+      this.viewer!.setTank(this.selectedTankId, this.selectedSkinId);
+    }
+    if (!this.container.classList.contains('hidden')) this.viewer!.start();
+
+    $('#hangar-coin-count').textContent = this.coins.toLocaleString();
+    $('#hangar-test-badge').classList.toggle('hidden', !isTest);
+    $('#hangar-stage-label').innerHTML = `
+      <span class="stage-class">${spec.classTitle}</span>
+      <strong class="stage-name">${spec.name}</strong>
+      <span class="stage-hp">내구도 ${spec.maxHp}</span>
+    `;
+
+    const strip = $('#hangar-strip');
+    if (strip.dataset.skin !== this.selectedSkinId) {
+      const thumbs = this.thumbGenerator.generateAll(this.selectedSkinId);
+      strip.dataset.skin = this.selectedSkinId;
+      strip.innerHTML = TANK_SPECS.map(
+        (t) => `
+        <button type="button" class="strip-card" data-tank-card="${t.id}" id="hangar-card-${t.id}">
+          <img src="${thumbs.get(t.id) ?? ''}" alt="" />
+          <span>${t.name}</span>
+        </button>`
+      ).join('');
+    }
+    strip.querySelectorAll<HTMLElement>('[data-tank-card]').forEach((el) => {
+      const active = el.dataset.tankCard === this.selectedTankId;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-pressed', String(active));
+      if (active) {
+        strip.scrollTo({
+          left: el.offsetLeft - (strip.clientWidth - el.clientWidth) / 2,
+          behavior: 'smooth',
+        });
+      }
     });
+
+    const stat = (label: string, v: number, cls: string) => `
+      <div class="stat-row">
+        <span>${label}</span>
+        <div class="stat-track"><div class="stat-fill ${cls}" style="width:${v}%"></div></div>
+        <strong>${v}</strong>
+      </div>`;
+    $('#hangar-info').innerHTML = `
+      <div class="info-stats">
+        ${stat('화력', spec.stats.firepower, 'crimson')}
+        ${stat('파괴', spec.stats.destruction, '')}
+        ${stat('체력', spec.stats.health, 'olive')}
+        ${stat('정밀', spec.stats.precision, 'cyan')}
+      </div>
+      <ul class="info-weapons">
+        ${spec.weapons
+          .map(
+            (w) => `
+          <li>
+            <span class="info-weapon-icon">${weaponIcon(w.warheadVisual)}</span>
+            <span class="info-weapon-text"><strong>${w.name}</strong><small>${w.shortTag}</small></span>
+          </li>`
+          )
+          .join('')}
+      </ul>`;
+
+    const terrain = TERRAIN_CONCEPTS.find((c) => c.id === this.selectedTerrain);
+    $('#hangar-settings-btn').innerHTML = `
+      ${ICON.settings}
+      <span class="setup-text">
+        <strong>${terrain ? `${terrain.icon} ${terrain.name}` : '🎲 랜덤 전장'}</strong>
+        <small>${this.matchMode === 'solo_dropin' ? 'AI 대전' : '2인 교대'}${isTest ? ' · 테스트 모드' : ''}</small>
+      </span>`;
+    const deploy = $('#hangar-deploy-btn');
+    deploy.textContent = isTest ? '테스트 출격' : '출격';
+    deploy.classList.toggle('test-mode-cta', isTest);
+
+    this.renderSheet($('#hangar-sheet-body'));
+  }
+
+  private renderSheet(body: HTMLElement): void {
+    const isTest = this.playMode === 'test';
+    const opt = (key: string, value: string, active: boolean, html: string) => `
+      <button type="button" class="opt ${active ? 'active' : ''}" aria-pressed="${active}"
+        data-set="${key}" data-value="${value}">${html}</button>`;
+    const swatch = (color: string) => `<i class="swatch" style="background:${color}"></i>`;
+    const spec = getTankSpecById(this.selectedTankId);
+
+    body.innerHTML = `
+      <h3>전장</h3>
+      <div class="opt-grid three">
+        ${opt('terrain', 'random', this.selectedTerrain === 'random', '<b>🎲</b>랜덤 전장')}
+        ${TERRAIN_CONCEPTS.map((c) =>
+          opt('terrain', c.id, this.selectedTerrain === c.id, `<b>${c.icon}</b>${c.name}`)
+        ).join('')}
+      </div>
+      <h3>대전 방식</h3>
+      <div class="opt-grid">
+        ${opt('match', 'solo_dropin', this.matchMode === 'solo_dropin', '<b>🤖</b>AI 대전')}
+        ${opt('match', 'local_2p', this.matchMode === 'local_2p', '<b>👥</b>2인 교대')}
+      </div>
+      <h3>위장 도색</h3>
+      <div class="opt-list">
+        ${CAMO_SKINS.map((k) =>
+          opt(
+            'skin',
+            k.id,
+            k.id === this.selectedSkinId,
+            `${swatch(k.tintPrimary ?? spec.primaryColor)}${swatch(k.tintSecondary ?? spec.secondaryColor)}${k.name}`
+          )
+        ).join('')}
+      </div>
+      <h3>포탄 궤적 색</h3>
+      <div class="opt-list">
+        ${TRAIL_OPTIONS.map((t) =>
+          opt('trail', t.id, t.id === this.selectedTrailId, `${swatch(t.colorHex)}${t.name}`)
+        ).join('')}
+      </div>
+      <h3>화면 모드</h3>
+      <div class="opt-grid">
+        ${opt('mode', 'real', !isTest, '<b>🎮</b>실전')}
+        ${opt('mode', 'test', isTest, '<b>🧪</b>QA 테스트')}
+      </div>
+      ${
+        isTest
+          ? `<h3>테스트 시작 조건</h3>
+        <div class="opt-list">
+          ${opt('freefire', '', this.testFreeFire, `자유 사격 ${this.testFreeFire ? '켜짐' : '꺼짐'}`)}
+          ${WEATHER_ORDER.map((w) =>
+            opt('weather', w, this.testInitialWeather === w, `${WEATHER_META[w].icon} ${WEATHER_META[w].name}`)
+          ).join('')}
+        </div>`
+          : ''
+      }`;
   }
 
   private openLeagueModal(): void {

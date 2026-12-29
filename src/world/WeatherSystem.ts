@@ -582,16 +582,17 @@ export class WeatherSystem {
     }
 
     if (type === 'clear') {
-      this.skyMat.uniforms.topColor.value.set('#0c2d6b');
-      this.skyMat.uniforms.midColor.value.set('#2563eb');
-      this.skyMat.uniforms.horizonColor.value.set('#bae6fd');
+      // The sky shader writes display values directly, so undo the sRGB->linear parse
+      this.skyMat.uniforms.topColor.value.set('#2c6396').convertLinearToSRGB();
+      this.skyMat.uniforms.midColor.value.set('#72a9cf').convertLinearToSRGB();
+      this.skyMat.uniforms.horizonColor.value.set('#c4dbe6').convertLinearToSRGB();
       this.skyMat.uniforms.cloudDeckColor.value.set('#f8fafc');
       this.skyMat.uniforms.overcast.value = 0.16;
       this.skyMat.uniforms.sunGlowColor.value.set('#fef3c7');
       this.skyMat.uniforms.sunDir.value.set(0.45, 0.36, -0.81).normalize();
 
-      this.sunOrb.visible = true;
-      (this.sunOrb.material as THREE.MeshBasicMaterial).color.set('#fef9c3');
+      // The sky glow already shows the midday sun; the solid disc would look dark against it
+      this.sunOrb.visible = false;
       this.sunOrb.position.set(88, 70, -158);
       this.sunHaloSprite.visible = true;
       this.sunHaloSprite.material.color.set('#fef08a');
@@ -646,11 +647,11 @@ export class WeatherSystem {
       this.sunOrb.visible = false;
       this.sunHaloSprite.visible = false;
 
-      this.hemiLight.color.set('#64748b');
-      this.hemiLight.groundColor.set('#090f1a');
-      this.baseHemiIntensity = 0.92;
-      this.sunLight.color.set('#94a3b8');
-      this.baseSunIntensity = 1.38;
+      this.hemiLight.color.set('#94a3b8');
+      this.hemiLight.groundColor.set('#1a2433');
+      this.baseHemiIntensity = 1.5;
+      this.sunLight.color.set('#b6c3d3');
+      this.baseSunIntensity = 2.1;
       this.sunLight.position.set(16, 56, 26);
       this.rimLight.color.set('#38bdf8');
       this.rimLight.intensity = 1.45;

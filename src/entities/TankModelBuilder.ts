@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { CAMO_SKINS, TANK_SPECS, TankId, TankSpec, getTankSpecById } from './TankSpecs';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { createArmorTextures, mergeStaticParts, slopeArmor } from './TankSurface';
+import { CAMO_SKINS, TANK_SPECS, TankId, getTankSpecById } from './TankSpecs';
 
 export interface BuiltTankRig {
   root: THREE.Group;
@@ -15,7 +17,7 @@ export interface BuiltTankRig {
   arcBolts?: THREE.Line[];
   wheels: THREE.Object3D[];
   trackTexture: THREE.CanvasTexture;
-  frostOverlayMeshes: THREE.Mesh[];
+  setDestroyed: (destroyed: boolean) => void;
   setBarrelElevation: (rad: number) => void;
   setFacing: (dir: 1 | -1) => void;
   triggerRecoil: () => void;
@@ -84,13 +86,6 @@ export function buildRealisticPMREMEnvironment(
   return rt.texture;
 }
 
-interface PBRTextureBundle {
-  diffuse: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-  roughness: THREE.CanvasTexture;
-}
-
-const textureCache = new Map<string, PBRTextureBundle>();
 let cachedContactShadowTex: THREE.CanvasTexture | null = null;
 let cachedHeadlightBeamTex: THREE.CanvasTexture | null = null;
 
@@ -133,260 +128,9 @@ function getHeadlightBeamTexture(): THREE.CanvasTexture {
   return cachedHeadlightBeamTex;
 }
 
-function createArmorPBRTextures(
-  pattern: TankSpec['camoPattern'],
-  primaryHex: string,
-  secondaryHex: string,
-  accentHex: string
-): PBRTextureBundle {
-  const key = `v2_${pattern}_${primaryHex}_${secondaryHex}_${accentHex}`;
-  const cached = textureCache.get(key);
-  if (cached) return cached;
-
-  const S = 512;
-  const diffCanvas = document.createElement('canvas');
-  diffCanvas.width = S;
-  diffCanvas.height = S;
-  const dctx = diffCanvas.getContext('2d')!;
-
-  // 1. Rolled Homogeneous Armor (RHA) Steel Base Coat + Subtle Vertical Baked AO
-  const baseGrad = dctx.createLinearGradient(0, 0, 0, S);
-  baseGrad.addColorStop(0, primaryHex);
-  baseGrad.addColorStop(0.75, secondaryHex);
-  baseGrad.addColorStop(1, '#1c1f1d');
-  dctx.fillStyle = primaryHex;
-  dctx.fillRect(0, 0, S, S);
-  dctx.globalAlpha = 0.34;
-  dctx.fillStyle = baseGrad;
-  dctx.fillRect(0, 0, S, S);
-  dctx.globalAlpha = 1.0;
-
-  // 2. Authentic Military Camouflage Patterns
-  if (pattern === 'nato' || pattern === 'arctic' || pattern === 'siege_khaki') {
-    dctx.fillStyle = secondaryHex;
-    for (let i = 0; i < 14; i++) {
-      dctx.beginPath();
-      const cx = ((i * 137) % 440) + 36;
-      const cy = ((i * 193) % 440) + 36;
-      dctx.ellipse(cx, cy, 88, 46, (i * 0.68) % Math.PI, 0, Math.PI * 2);
-      dctx.fill();
-    }
-    dctx.fillStyle =
-      pattern === 'arctic' ? '#f8fafc' : pattern === 'siege_khaki' ? '#231f18' : '#182116';
-    for (let i = 0; i < 9; i++) {
-      dctx.beginPath();
-      dctx.ellipse(((i * 179) % 430) + 40, ((i * 107) % 430) + 40, 54, 27, i * 1.1, 0, Math.PI * 2);
-      dctx.fill();
-    }
-  } else if (pattern === 'digital_olive') {
-    dctx.fillStyle = secondaryHex;
-    for (let y = 0; y < S; y += 24) {
-      for (let x = 0; x < S; x += 24) {
-        const hash = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-        const frac = hash - Math.floor(hash);
-        if (frac > 0.52) {
-          dctx.fillRect(x, y, 48, 24);
-        } else if (frac < 0.16) {
-          dctx.fillStyle = '#1b2419';
-          dctx.fillRect(x, y, 24, 24);
-          dctx.fillStyle = secondaryHex;
-        }
-      }
-    }
-  } else if (pattern === 'industrial') {
-    dctx.fillStyle = secondaryHex;
-    dctx.fillRect(0, 300, S, 212);
-    dctx.save();
-    dctx.beginPath();
-    dctx.rect(0, 238, S, 54);
-    dctx.clip();
-    dctx.fillStyle = accentHex;
-    dctx.fillRect(0, 238, S, 54);
-    dctx.fillStyle = '#18181b';
-    for (let sx = -80; sx < 600; sx += 52) {
-      dctx.beginPath();
-      dctx.moveTo(sx, 292);
-      dctx.lineTo(sx + 26, 292);
-      dctx.lineTo(sx + 54, 238);
-      dctx.lineTo(sx + 28, 238);
-      dctx.closePath();
-      dctx.fill();
-    }
-    dctx.restore();
-  } else if (pattern === 'stealth_carbon' || pattern === 'valkyrie_aero') {
-    dctx.fillStyle = secondaryHex;
-    dctx.beginPath();
-    dctx.moveTo(0, 0);
-    dctx.lineTo(300, 0);
-    dctx.lineTo(170, S);
-    dctx.lineTo(0, S);
-    dctx.closePath();
-    dctx.fill();
-
-    // Subtle carbon-composite hex/weave lines
-    dctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    dctx.lineWidth = 1;
-    for (let y = 0; y < S; y += 12) {
-      dctx.beginPath();
-      dctx.moveTo(0, y);
-      dctx.lineTo(S, y);
-      dctx.stroke();
-    }
-    dctx.strokeStyle = accentHex;
-    dctx.globalAlpha = 0.45;
-    dctx.lineWidth = 4;
-    dctx.strokeRect(20, 20, S - 40, S - 40);
-    dctx.globalAlpha = 1;
-  } else if (pattern === 'tesla_gunmetal') {
-    dctx.fillStyle = secondaryHex;
-    dctx.fillRect(0, 0, S, 184);
-    dctx.strokeStyle = accentHex;
-    dctx.lineWidth = 6;
-    dctx.beginPath();
-    dctx.moveTo(0, 188);
-    dctx.lineTo(S, 188);
-    dctx.stroke();
-  }
-
-  // 3. Cast-Steel Micro-Grain, Rain/Oil Grime Streaks & Lower Mud/Dust Weathering
-  for (let i = 0; i < 4200; i++) {
-    const gx = (i * 79) % S;
-    const gy = (i * 131) % S;
-    dctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.08)';
-    dctx.fillRect(gx, gy, 2, 2);
-  }
-  // Vertical oil & rain grime streaks from rivets
-  for (let sx = 28; sx < S - 20; sx += 44) {
-    const streakGrad = dctx.createLinearGradient(sx, 28, sx, 150);
-    streakGrad.addColorStop(0, 'rgba(12, 15, 18, 0.28)');
-    streakGrad.addColorStop(1, 'rgba(12, 15, 18, 0.0)');
-    dctx.fillStyle = streakGrad;
-    dctx.fillRect(sx - 2, 28, 5, 120);
-  }
-  // Lower-chassis battlefield mud/dust spatter
-  const mudColor = pattern === 'arctic' ? 'rgba(226, 232, 240, 0.26)' : 'rgba(58, 48, 36, 0.32)';
-  dctx.fillStyle = mudColor;
-  for (let m = 0; m < 190; m++) {
-    const mx = (m * 97) % S;
-    const my = S - 105 + ((m * 43) % 105);
-    const mr = 3 + (m % 8);
-    dctx.beginPath();
-    dctx.arc(mx, my, mr, 0, Math.PI * 2);
-    dctx.fill();
-  }
-
-  // 4. Welded Armor Plate Seams, AO Shadow Grooves, Chipped Bare-Metal Edges & Tactical Chevron Stencil
-  dctx.strokeStyle = 'rgba(0, 0, 0, 0.62)';
-  dctx.lineWidth = 4;
-  dctx.strokeRect(14, 14, 484, 234);
-  dctx.strokeRect(14, 262, 234, 236);
-  dctx.strokeRect(264, 262, 234, 236);
-
-  // Chipped bare-steel edge wear highlights
-  dctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
-  dctx.lineWidth = 1.6;
-  dctx.setLineDash([14, 9, 5, 12]);
-  dctx.strokeRect(17, 17, 478, 228);
-  dctx.strokeRect(17, 265, 228, 230);
-  dctx.setLineDash([]);
-
-  // Tactical NATO Military Unit Chevron Stencil
-  dctx.save();
-  dctx.strokeStyle = 'rgba(248, 250, 252, 0.36)';
-  dctx.lineWidth = 6;
-  dctx.beginPath();
-  dctx.moveTo(356, 392);
-  dctx.lineTo(382, 358);
-  dctx.lineTo(408, 392);
-  dctx.stroke();
-  dctx.restore();
-
-  // Raised Armor Bolts / Rivets with dark AO ring
-  for (let rx = 32; rx <= 480; rx += 38) {
-    for (const ry of [26, 234, 482]) {
-      dctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-      dctx.beginPath();
-      dctx.arc(rx + 1, ry + 2, 4.2, 0, Math.PI * 2);
-      dctx.fill();
-      dctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
-      dctx.beginPath();
-      dctx.arc(rx, ry, 3.0, 0, Math.PI * 2);
-      dctx.fill();
-    }
-  }
-
-  // 5. High-Contrast 512x512 Bump Map (Weld Beads, Anti-Slip Coating, Recessed Panel Grooves, Bolts)
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = S;
-  bumpCanvas.height = S;
-  const bctx = bumpCanvas.getContext('2d')!;
-  bctx.fillStyle = '#808080';
-  bctx.fillRect(0, 0, S, S);
-
-  // Cast steel & anti-slip micro-texture
-  for (let i = 0; i < 6500; i++) {
-    const gx = (i * 73) % S;
-    const gy = (i * 139) % S;
-    bctx.fillStyle = i % 2 === 0 ? '#989898' : '#686868';
-    bctx.fillRect(gx, gy, 2, 2);
-  }
-  // Anti-slip grit patch on upper hull deck
-  bctx.fillStyle = 'rgba(195,195,195,0.35)';
-  bctx.fillRect(42, 46, 428, 168);
-  for (let i = 0; i < 2400; i++) {
-    const ax = 44 + ((i * 61) % 424);
-    const ay = 48 + ((i * 89) % 164);
-    bctx.fillStyle = i % 2 === 0 ? '#bcbcbc' : '#585858';
-    bctx.fillRect(ax, ay, 2, 2);
-  }
-
-  bctx.strokeStyle = '#1f1f1f';
-  bctx.lineWidth = 6;
-  bctx.strokeRect(14, 14, 484, 234);
-  bctx.strokeRect(14, 262, 234, 236);
-  bctx.strokeRect(264, 262, 234, 236);
-
-  bctx.fillStyle = '#f0f0f0';
-  for (let rx = 32; rx <= 480; rx += 38) {
-    for (const ry of [26, 234, 482]) {
-      bctx.beginPath();
-      bctx.arc(rx, ry, 4.2, 0, Math.PI * 2);
-      bctx.fill();
-    }
-  }
-
-  // 6. 512x512 Roughness Map (Polished worn steel edges vs matte armor & dusty mud)
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = S;
-  roughCanvas.height = S;
-  const rctx = roughCanvas.getContext('2d')!;
-  rctx.fillStyle =
-    pattern === 'stealth_carbon' || pattern === 'tesla_gunmetal' || pattern === 'valkyrie_aero'
-      ? '#626262'
-      : '#969696';
-  rctx.fillRect(0, 0, S, S);
-  // Polished low-roughness worn metal edges
-  rctx.strokeStyle = '#2e2e2e';
-  rctx.lineWidth = 8;
-  rctx.strokeRect(14, 14, 484, 234);
-  rctx.strokeRect(14, 262, 234, 236);
-  // Matte high-roughness lower mud band
-  rctx.fillStyle = 'rgba(215, 215, 215, 0.45)';
-  rctx.fillRect(0, S - 95, S, 95);
-
-  const diffuse = new THREE.CanvasTexture(diffCanvas);
-  diffuse.wrapS = diffuse.wrapT = THREE.RepeatWrapping;
-  diffuse.colorSpace = THREE.SRGBColorSpace;
-
-  const bump = new THREE.CanvasTexture(bumpCanvas);
-  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-
-  const roughness = new THREE.CanvasTexture(roughCanvas);
-  roughness.wrapS = roughness.wrapT = THREE.RepeatWrapping;
-
-  const bundle = { diffuse, bump, roughness };
-  textureCache.set(key, bundle);
-  return bundle;
+/** Box with chamfered edges, so every plate catches a highlight along its rim. */
+function plate(w: number, h: number, d: number): THREE.BufferGeometry {
+  return new RoundedBoxGeometry(w, h, d, 1, Math.min(w, h, d) * 0.22);
 }
 
 function createTrackBeltTexture(): THREE.CanvasTexture {
@@ -435,23 +179,26 @@ export function buildDetailedTank(
   const secondary = skin?.tintSecondary ?? spec.secondaryColor;
   const accent = skin?.tintAccent ?? spec.accentColor;
 
-  const pbr = createArmorPBRTextures(spec.camoPattern, primary, secondary, accent);
+  const pbr = createArmorTextures(spec.camoPattern, primary, secondary);
   const trackTexture = createTrackBeltTexture();
 
-  const armorMat = new THREE.MeshStandardMaterial({
+  const armorMat = new THREE.MeshPhysicalMaterial({
     map: pbr.diffuse,
     bumpMap: pbr.bump,
-    bumpScale: 0.068,
+    bumpScale: 1.1,
     roughnessMap: pbr.roughness,
-    roughness: 0.54,
-    metalness: 0.5,
-    envMapIntensity: 1.22,
+    roughness: 0.78,
+    metalness: 0.22,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.5,
+    envMapIntensity: 1.2,
+    vertexColors: true,
   });
 
   const darkSteelMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#21272f'),
+    color: new THREE.Color('#2b3036'),
     bumpMap: pbr.bump,
-    bumpScale: 0.036,
+    bumpScale: 0.6,
     roughness: 0.36,
     metalness: 0.82,
     envMapIntensity: 1.42,
@@ -464,11 +211,15 @@ export function buildDetailedTank(
     envMapIntensity: 1.55,
   });
 
+  const accentPaint = new THREE.Color(accent).lerp(new THREE.Color('#4a4038'), 0.32);
   const accentMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(accent),
-    roughness: 0.28,
-    metalness: 0.68,
-    envMapIntensity: 1.3,
+    // Worn industrial paint rather than bright plastic
+    color: accentPaint,
+    bumpMap: pbr.bump,
+    bumpScale: 0.9,
+    roughness: 0.46,
+    metalness: 0.55,
+    envMapIntensity: 1.1,
   });
 
   const glowMat = new THREE.MeshStandardMaterial({
@@ -487,12 +238,20 @@ export function buildDetailedTank(
     envMapIntensity: 2.1,
   });
 
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: '#17181a',
+    roughness: 0.92,
+    metalness: 0,
+  });
+
+  const canvasMat = new THREE.MeshStandardMaterial({ color: '#6a5f45', roughness: 0.95 });
+
   const boreDarkMat = new THREE.MeshBasicMaterial({ color: '#05070b' });
 
   const trackMat = new THREE.MeshStandardMaterial({
     map: trackTexture,
     bumpMap: trackTexture,
-    bumpScale: 0.065,
+    bumpScale: 1.4,
     roughness: 0.76,
     metalness: 0.34,
   });
@@ -516,7 +275,6 @@ export function buildDetailedTank(
   const hullGroup = new THREE.Group();
   root.add(hullGroup);
 
-  const frostOverlayMeshes: THREE.Mesh[] = [];
   const wheels: THREE.Object3D[] = [];
   const hoverFans: THREE.Object3D[] = [];
   const headlightBeams: THREE.Mesh[] = [];
@@ -557,26 +315,37 @@ export function buildDetailedTank(
     bevelSegments: 3,
   });
   hullGeo.translate(0, 0, -hullWidth / 2);
-  const uvAttr = hullGeo.attributes.uv;
-  for (let i = 0; i < uvAttr.count; i++) {
-    uvAttr.setXY(i, uvAttr.getX(i) * 0.35, uvAttr.getY(i) * 0.35);
-  }
-  const hullMesh = new THREE.Mesh(hullGeo, armorMat);
+  const hullMesh = new THREE.Mesh(
+    slopeArmor(hullGeo, { y0: 0.75, y1: 1.05, top: 0.9 }),
+    armorMat
+  );
   hullMesh.castShadow = true;
   hullMesh.receiveShadow = true;
   hullGroup.add(hullMesh);
-  frostOverlayMeshes.push(hullMesh);
 
   // =====================================================
   // PART 2: Engine Louver Deck, Armored Glacis Applique & Tow Shackles
   // =====================================================
-  const engineDeck = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.1, 1.32), darkSteelMat);
+  const engineDeck = new THREE.Mesh(plate(1.02, 0.1, 1.32), darkSteelMat);
   engineDeck.position.set(-1.14, 1.02, 0);
   engineDeck.castShadow = true;
   hullGroup.add(engineDeck);
 
+  for (let i = 0; i < 8; i++) {
+    const slat = new THREE.Mesh(plate(0.055, 0.05, 1.18), trackMat);
+    slat.position.set(-1.58 + i * 0.125, 1.085, 0);
+    slat.rotation.z = 0.5;
+    hullGroup.add(slat);
+  }
+  const driverHatch = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.06, 24), armorMat);
+  driverHatch.position.set(1.02, 1.04, 0.34);
+  driverHatch.rotation.z = -0.12;
+  const driverScope = new THREE.Mesh(plate(0.08, 0.08, 0.2), opticGlassMat);
+  driverScope.position.set(1.26, 0.99, 0.34);
+  hullGroup.add(driverHatch, driverScope);
+
   // Glacis spare armor plate + front tow hooks
-  const glacisPlate = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 1.24), darkSteelMat);
+  const glacisPlate = new THREE.Mesh(plate(0.55, 0.08, 1.24), darkSteelMat);
   glacisPlate.position.set(1.42, 0.84, 0);
   glacisPlate.rotation.z = -0.35;
   hullGroup.add(glacisPlate);
@@ -633,7 +402,7 @@ export function buildDetailedTank(
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.18, 12), chromeMat);
       rotorGroup.add(hub);
       for (let b = 0; b < 4; b++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.025, 0.11), chromeMat);
+        const blade = new THREE.Mesh(plate(0.68, 0.025, 0.11), chromeMat);
         blade.rotation.y = (b * Math.PI) / 4;
         rotorGroup.add(blade);
       }
@@ -645,7 +414,7 @@ export function buildDetailedTank(
 
     // Swept Vector Side Stabilizer Wings
     for (const side of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 0.42), armorMat);
+      const wing = new THREE.Mesh(plate(1.45, 0.08, 0.42), armorMat);
       wing.position.set(-0.15, 0.74, side * 1.12);
       wing.rotation.y = side * -0.24;
       wing.castShadow = true;
@@ -675,23 +444,73 @@ export function buildDetailedTank(
     });
     trackBeltGeo.translate(0, 0, -0.21);
 
-    const roadWheelGeo = new THREE.CylinderGeometry(0.245, 0.245, 0.34, 18);
-    roadWheelGeo.rotateX(Math.PI / 2);
-    const tireRimGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.36, 14);
-    tireRimGeo.rotateX(Math.PI / 2);
-    const hubCapGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.38, 10);
+    // Dished steel road wheel with a rubber tyre and hub bolts
+    const wheelLathe = (profile: number[][], flip: number) => {
+      const g = new THREE.LatheGeometry(
+        profile.map(([r, z]) => new THREE.Vector2(r, z)),
+        26
+      );
+      g.rotateX((Math.PI / 2) * flip);
+      return g;
+    };
+    const roadWheelGeo = wheelLathe(
+      [[0.18, -0.17], [0.235, -0.17], [0.25, -0.15], [0.25, 0.15], [0.235, 0.17], [0.18, 0.17]],
+      1
+    );
+    const wheelDish = [[0.185, 0.165], [0.16, 0.15], [0.12, 0.1], [0.085, 0.1], [0.075, 0.185], [0.0001, 0.19]];
+    const hubCapGeo = new THREE.CylinderGeometry(0.075, 0.09, 0.4, 12);
     hubCapGeo.rotateX(Math.PI / 2);
+    const boltGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.24, 6);
+    boltGeo.rotateX(Math.PI / 2);
+
+    // Forged track links laid around the whole belt, one instanced draw per side
+    const linkPath: { x: number; y: number; a: number }[] = [];
+    const R = 0.4;
+    const run = 2.8;
+    const perimeter = run * 2 + Math.PI * 2 * R;
+    const linkCount = 54;
+    for (let i = 0; i < linkCount; i++) {
+      let d = (i / linkCount) * perimeter;
+      if (d < run) linkPath.push({ x: -1.4 + d, y: 0.42 + R, a: 0 });
+      else if ((d -= run) < Math.PI * R) {
+        const t = d / R;
+        linkPath.push({ x: 1.4 + Math.sin(t) * R, y: 0.42 + Math.cos(t) * R, a: -t });
+      } else if ((d -= Math.PI * R) < run) linkPath.push({ x: 1.4 - d, y: 0.42 - R, a: Math.PI });
+      else {
+        const t = (d - run) / R;
+        linkPath.push({ x: -1.4 - Math.sin(t) * R, y: 0.42 - Math.cos(t) * R, a: Math.PI - t });
+      }
+    }
+    const linkMat = new THREE.MeshStandardMaterial({
+      color: '#4b4640',
+      roughness: 0.58,
+      metalness: 0.72,
+      envMapIntensity: 1.2,
+    });
+
+    const beltMat = new THREE.MeshStandardMaterial({ color: '#211f1d', roughness: 0.82, metalness: 0.3 });
 
     const sprocketGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.36, 12);
     sprocketGeo.rotateX(Math.PI / 2);
 
     for (const side of [-1, 1]) {
       const zPos = side * 1.07;
-      const beltMesh = new THREE.Mesh(trackBeltGeo, trackMat);
+      const beltMesh = new THREE.Mesh(trackBeltGeo, beltMat);
       beltMesh.position.z = zPos;
       beltMesh.castShadow = true;
       beltMesh.receiveShadow = true;
       hullGroup.add(beltMesh);
+
+      const links = new THREE.InstancedMesh(plate(0.13, 0.055, 0.47), linkMat, linkCount);
+      const dummy = new THREE.Object3D();
+      linkPath.forEach((l, i) => {
+        dummy.position.set(l.x, l.y, zPos);
+        dummy.rotation.z = l.a;
+        dummy.updateMatrix();
+        links.setMatrixAt(i, dummy.matrix);
+      });
+      links.castShadow = true;
+      hullGroup.add(links);
 
       const returnRollerGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.3, 12);
       returnRollerGeo.rotateX(Math.PI / 2);
@@ -701,10 +520,14 @@ export function buildDetailedTank(
         const wheelGroup = new THREE.Group();
         wheelGroup.position.set(wx, 0.34, zPos);
 
-        const rubber = new THREE.Mesh(roadWheelGeo, darkSteelMat);
-        const steelDisc = new THREE.Mesh(tireRimGeo, armorMat);
-        const hub = new THREE.Mesh(hubCapGeo, chromeMat);
-        wheelGroup.add(rubber, steelDisc, hub);
+        const rubber = new THREE.Mesh(roadWheelGeo, rubberMat);
+        const steelDisc = new THREE.Mesh(wheelLathe(wheelDish, side), armorMat);
+        wheelGroup.add(rubber, steelDisc);
+        for (let b = 0; b < 6; b++) {
+          const bolt = new THREE.Mesh(boltGeo, darkSteelMat);
+          bolt.position.set(Math.cos((b * Math.PI) / 3) * 0.105, Math.sin((b * Math.PI) / 3) * 0.105, 0);
+          wheelGroup.add(bolt);
+        }
         hullGroup.add(wheelGroup);
         wheels.push(wheelGroup);
       }
@@ -726,7 +549,7 @@ export function buildDetailedTank(
         // Toothed drive sprocket lugs
         for (let t = 0; t < 8; t++) {
           const ang = (t * Math.PI * 2) / 8;
-          const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.34), chromeMat);
+          const tooth = new THREE.Mesh(plate(0.08, 0.06, 0.34), chromeMat);
           tooth.position.set(Math.cos(ang) * 0.28, Math.sin(ang) * 0.28, 0);
           tooth.rotation.z = ang;
           spGroup.add(tooth);
@@ -738,24 +561,39 @@ export function buildDetailedTank(
       // ERA Reactive Armor Side Skirts + Front/Rear Armored Fenders & Mudflaps
       const skirtGroup = new THREE.Group();
       for (let b = 0; b < 5; b++) {
-        const eraBlock = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.3, 0.13), armorMat);
+        const eraBlock = new THREE.Mesh(plate(0.58, 0.3, 0.13), armorMat);
         eraBlock.position.set(-1.18 + b * 0.6, 0.73, zPos + side * 0.2);
         eraBlock.rotation.x = side * 0.12;
         eraBlock.castShadow = true;
         skirtGroup.add(eraBlock);
       }
-      const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.46), armorMat);
+      const frontFender = new THREE.Mesh(plate(0.42, 0.12, 0.46), armorMat);
       frontFender.position.set(1.74, 0.75, zPos);
       frontFender.rotation.z = -0.35;
 
-      const rearMudflap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.44), darkSteelMat);
+      const rearMudflap = new THREE.Mesh(plate(0.08, 0.28, 0.44), darkSteelMat);
       rearMudflap.position.set(-1.84, 0.56, zPos);
       rearMudflap.rotation.z = 0.22;
 
-      // Braided Steel Recovery Tow Cable clamped along hull side
-      const towCable = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 2.2, 8), chromeMat);
-      towCable.rotation.z = Math.PI / 2;
-      towCable.position.set(-0.1, 0.92, zPos * 0.82);
+      const fender = new THREE.Mesh(plate(3.42, 0.05, 0.54), armorMat);
+      fender.position.set(-0.08, 0.875, zPos);
+      skirtGroup.add(fender);
+      for (const [bx, len] of [[-1.05, 0.7], [-0.2, 0.52]]) {
+        const box = new THREE.Mesh(plate(len, 0.17, 0.3), armorMat);
+        box.position.set(bx, 0.98, side * 1.12);
+        const latch = new THREE.Mesh(plate(0.05, 0.07, 0.02), chromeMat);
+        latch.position.set(bx, 0.98, side * 1.275);
+        skirtGroup.add(box, latch);
+      }
+
+      // Braided steel tow cable looped over the fender
+      const cablePts = [[0.25, 0.92], [0.55, 0.93], [0.95, 0.92], [1.35, 0.91], [1.5, 0.86]].map(
+        ([cx, cy], k) => new THREE.Vector3(cx, cy, side * (1.0 + (k % 2) * 0.12))
+      );
+      const towCable = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cablePts), 20, 0.022, 6),
+        darkSteelMat
+      );
 
       skirtGroup.add(frontFender, rearMudflap, towCable);
       hullGroup.add(skirtGroup);
@@ -862,15 +700,21 @@ export function buildDetailedTank(
     bevelSegments: 3,
   });
   turretGeo.translate(0, 0, -tWidth / 2);
-  const tUv = turretGeo.attributes.uv;
-  for (let i = 0; i < tUv.count; i++) {
-    tUv.setXY(i, tUv.getX(i) * 0.4, tUv.getY(i) * 0.4);
-  }
-  const turretMesh = new THREE.Mesh(turretGeo, armorMat);
+  const boxy = tankId === 'goliath_siege' || tankId === 'hydra_mlrs';
+  const turretMesh = new THREE.Mesh(
+    slopeArmor(turretGeo, {
+      y0: 0.05,
+      y1: 0.7,
+      top: boxy ? 0.86 : 0.68,
+      x0: 0.2,
+      x1: 1.1,
+      front: boxy ? 0.85 : 0.66,
+    }),
+    armorMat
+  );
   turretMesh.castShadow = true;
   turretMesh.receiveShadow = true;
   turretGroup.add(turretMesh);
-  frostOverlayMeshes.push(turretMesh);
 
   // Turret Cheek 2x3 Smoke Grenade Dischargers
   const smokeTubeGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.22, 8);
@@ -878,11 +722,60 @@ export function buildDetailedTank(
   for (const side of [-1, 1]) {
     for (let s = 0; s < 3; s++) {
       const tube = new THREE.Mesh(smokeTubeGeo, darkSteelMat);
-      tube.position.set(0.32 + s * 0.09, 0.36 + s * 0.04, side * 0.75);
+      tube.position.set(0.32 + s * 0.09, 0.36 + s * 0.04, side * (boxy ? 0.72 : 0.6));
       tube.rotation.y = side * 0.22;
       turretGroup.add(tube);
     }
   }
+
+  // Tube stowage rack with kit and jerry cans behind the turret
+  if (tankId === 'titan_k9' || tankId === 'mole_breaker' || tankId === 'goliath_siege') {
+    const rail = (len: number) => new THREE.CylinderGeometry(0.018, 0.018, len, 6);
+    for (const ry of [0.14, 0.32, 0.5]) {
+      const back = new THREE.Mesh(rail(1.12), darkSteelMat);
+      back.rotation.x = Math.PI / 2;
+      back.position.set(-1.52, ry, 0);
+      turretGroup.add(back);
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(rail(0.52), darkSteelMat);
+        arm.rotation.z = Math.PI / 2;
+        arm.position.set(-1.27, ry, side * 0.56);
+        turretGroup.add(arm);
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      const post = new THREE.Mesh(rail(0.4), darkSteelMat);
+      post.position.set(-1.52, 0.32, -0.56 + i * 0.224);
+      turretGroup.add(post);
+    }
+    const roll = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.62, 4, 12), canvasMat);
+    roll.rotation.x = Math.PI / 2;
+    roll.position.set(-1.34, 0.42, -0.08);
+    turretGroup.add(roll);
+    for (const cz of [0.36, 0.5]) {
+      const can = new THREE.Mesh(plate(0.24, 0.32, 0.11), armorMat);
+      can.position.set(-1.36, 0.3, cz);
+      turretGroup.add(can);
+    }
+  }
+
+  // Angled reactive-armour bricks on the turret cheeks
+  if (tankId === 'titan_k9' || tankId === 'frost_warden' || tankId === 'mole_breaker') {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        for (let r = 0; r < 2; r++) {
+          const brick = new THREE.Mesh(plate(0.24, 0.2, 0.1), armorMat);
+          brick.position.set(0.78 - i * 0.24, 0.16 + r * 0.2, side * (0.52 + i * 0.075 - r * 0.07));
+          brick.rotation.set(side * -0.32, side * 0.3, 0);
+          turretGroup.add(brick);
+        }
+      }
+    }
+  }
+
+  const loaderHatch = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.07, 24), armorMat);
+  loaderHatch.position.set(-0.36, tankId === 'goliath_siege' ? 0.89 : boxy ? 0.6 : 0.74, 0.26);
+  turretGroup.add(loaderHatch);
 
   // Commander Cupola + 6 Coated Periscope Vision Blocks + Roof Heavy MG + CITV Thermal Optic
   const cupolaY = tankId === 'goliath_siege' ? 0.82 : 0.68;
@@ -892,7 +785,7 @@ export function buildDetailedTank(
 
   for (let p = 0; p < 6; p++) {
     const pang = (p * Math.PI * 2) / 6;
-    const periscope = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.055, 0.07), opticGlassMat);
+    const periscope = new THREE.Mesh(plate(0.07, 0.055, 0.07), opticGlassMat);
     periscope.position.set(
       -0.28 + Math.cos(pang) * 0.24,
       cupolaY + 0.06,
@@ -905,18 +798,18 @@ export function buildDetailedTank(
   // Roof Heavy Machine Gun (Pintle + Ammo Box + Receiver + Chrome Barrel)
   const mgPintle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), darkSteelMat);
   mgPintle.position.set(-0.18, cupolaY + 0.16, -0.26);
-  const mgReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.08), darkSteelMat);
+  const mgReceiver = new THREE.Mesh(plate(0.34, 0.1, 0.08), darkSteelMat);
   mgReceiver.position.set(-0.1, cupolaY + 0.25, -0.26);
-  const mgAmmoBox = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.1), accentMat);
+  const mgAmmoBox = new THREE.Mesh(plate(0.14, 0.12, 0.1), accentMat);
   mgAmmoBox.position.set(-0.12, cupolaY + 0.22, -0.36);
-  const mgBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.48, 8), chromeMat);
+  const mgBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.48, 8), darkSteelMat);
   mgBarrel.rotation.z = -Math.PI / 2;
   mgBarrel.position.set(0.26, cupolaY + 0.26, -0.26);
   turretGroup.add(mgPintle, mgReceiver, mgAmmoBox, mgBarrel);
 
-  const citvBody = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.25, 0.22), darkSteelMat);
+  const citvBody = new THREE.Mesh(plate(0.24, 0.25, 0.22), darkSteelMat);
   citvBody.position.set(0.2, cupolaY + 0.03, 0.32);
-  const citvLens = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.11, 0.14), opticGlassMat);
+  const citvLens = new THREE.Mesh(plate(0.075, 0.11, 0.14), opticGlassMat);
   citvLens.position.set(0.3, cupolaY + 0.04, 0.32);
   turretGroup.add(citvBody, citvLens);
 
@@ -928,9 +821,9 @@ export function buildDetailedTank(
   turretGroup.add(antennaPivot);
 
   const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.12, 8), darkSteelMat);
-  const antRod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.026, 1.2, 8), chromeMat);
+  const antRod = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.014, 1.2, 6), darkSteelMat);
   antRod.position.y = 0.6;
-  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), glowMat);
+  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), glowMat);
   antTip.position.y = 1.22;
   antennaPivot.add(antBase, antRod, antTip);
 
@@ -944,7 +837,7 @@ export function buildDetailedTank(
   const recoilGroup = new THREE.Group();
   gunPivot.add(recoilGroup);
 
-  const mantlet = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.58), darkSteelMat);
+  const mantlet = new THREE.Mesh(plate(0.42, 0.36, 0.58), darkSteelMat);
   mantlet.castShadow = true;
   recoilGroup.add(mantlet);
 
@@ -967,17 +860,20 @@ export function buildDetailedTank(
     evacuator.position.x = 1.32;
     evacuator.castShadow = true;
 
-    const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.25, 0.3), darkSteelMat);
+    const muzzleBrake = new THREE.Mesh(plate(0.34, 0.25, 0.3), darkSteelMat);
     muzzleBrake.position.x = 2.52;
-    const muzzleVent = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.27, 0.16), accentMat);
+    const muzzleVent = new THREE.Mesh(plate(0.16, 0.27, 0.16), accentMat);
     muzzleVent.position.x = 2.52;
 
     recoilGroup.add(barrel, thermalSleeve, evacuator, muzzleBrake, muzzleVent);
     muzzlePoint.position.set(2.7, 0, 0);
 
-    const bustle = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.36, 1.12), darkSteelMat);
-    bustle.position.set(-1.16, 0.38, 0);
-    turretGroup.add(bustle);
+    for (const bx of [0.28, 1.02, 1.62, 2.05]) {
+      const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.045, 24), darkSteelMat);
+      clamp.rotation.z = -Math.PI / 2;
+      clamp.position.x = bx;
+      recoilGroup.add(clamp);
+    }
   } else if (tankId === 'mole_breaker') {
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.175, 1.5, 18), darkSteelMat);
     barrel.rotation.z = -Math.PI / 2;
@@ -996,7 +892,7 @@ export function buildDetailedTank(
     muzzlePoint.position.set(1.75, 0, 0);
 
     // Massive Front Rotating Tungsten Excavator Drill + Hydraulic Arms
-    const drillMount = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 1.32), darkSteelMat);
+    const drillMount = new THREE.Mesh(plate(0.38, 0.48, 1.32), darkSteelMat);
     drillMount.position.set(1.82, 0.48, 0);
     hullGroup.add(drillMount);
 
@@ -1021,7 +917,7 @@ export function buildDetailedTank(
     hullGroup.add(drillGroup);
     specialSpinPart = drillGroup;
   } else if (tankId === 'hydra_mlrs') {
-    const podBox = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.76, 1.02), armorMat);
+    const podBox = new THREE.Mesh(plate(1.48, 0.76, 1.02), armorMat);
     podBox.position.set(0.5, 0.18, 0);
     podBox.castShadow = true;
     recoilGroup.add(podBox);
@@ -1045,25 +941,25 @@ export function buildDetailedTank(
     const radarGroup = new THREE.Group();
     radarGroup.position.set(-0.5, 0.65, 0.24);
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.24, 8), darkSteelMat);
-    const dish = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.36, 0.74), accentMat);
+    const dish = new THREE.Mesh(plate(0.13, 0.36, 0.74), accentMat);
     dish.position.y = 0.24;
     dish.rotation.z = -0.22;
     radarGroup.add(mast, dish);
     turretGroup.add(radarGroup);
     specialSpinPart = radarGroup;
   } else if (tankId === 'phantom_stealth') {
-    const shroud = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.3, 0.42), armorMat);
+    const shroud = new THREE.Mesh(plate(1.0, 0.3, 0.42), armorMat);
     shroud.position.x = 0.48;
     recoilGroup.add(shroud);
 
     for (const vSide of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.09, 0.26), darkSteelMat);
+      const rail = new THREE.Mesh(plate(2.45, 0.09, 0.26), darkSteelMat);
       rail.position.set(1.3, vSide * 0.1, 0);
       rail.castShadow = true;
       recoilGroup.add(rail);
     }
     for (let c = 0; c < 5; c++) {
-      const coil = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.26, 0.3), glowMat);
+      const coil = new THREE.Mesh(plate(0.095, 0.26, 0.3), glowMat);
       coil.position.set(0.98 + c * 0.36, 0, 0);
       recoilGroup.add(coil);
     }
@@ -1128,7 +1024,7 @@ export function buildDetailedTank(
 
     for (let p = 0; p < 3; p++) {
       const ang = (p * Math.PI * 2) / 3;
-      const prong = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.05, 0.05), copperMat);
+      const prong = new THREE.Mesh(plate(0.48, 0.05, 0.05), copperMat);
       prong.position.set(1.82, Math.cos(ang) * 0.23, Math.sin(ang) * 0.23);
       recoilGroup.add(prong);
     }
@@ -1181,7 +1077,7 @@ export function buildDetailedTank(
     siegeCollar.position.x = 0.92;
 
     const multiBaffleBrake = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.36, 0.44),
+      plate(0.46, 0.36, 0.44),
       darkSteelMat
     );
     multiBaffleBrake.position.x = 2.46;
@@ -1196,41 +1092,41 @@ export function buildDetailedTank(
     muzzlePoint.position.set(2.74, 0, 0);
 
     // Rear Hydraulic Earth-Anchor Recoil Spade
-    const spadeArmL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.1, 0.12), darkSteelMat);
+    const spadeArmL = new THREE.Mesh(plate(0.75, 0.1, 0.12), darkSteelMat);
     spadeArmL.position.set(-2.08, 0.34, -0.52);
     spadeArmL.rotation.z = 0.32;
     const spadeArmR = spadeArmL.clone();
     spadeArmR.position.z = 0.52;
-    const spadeBlade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.38, 1.36), armorMat);
+    const spadeBlade = new THREE.Mesh(plate(0.14, 0.38, 1.36), armorMat);
     spadeBlade.position.set(-2.38, 0.22, 0);
     spadeBlade.rotation.z = -0.25;
     hullGroup.add(spadeArmL, spadeArmR, spadeBlade);
 
     // Turret Ammo-Loading Crane Boom
-    const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 0.12), accentMat);
+    const craneBoom = new THREE.Mesh(plate(1.15, 0.1, 0.12), accentMat);
     craneBoom.position.set(-0.72, 0.86, 0.48);
     turretGroup.add(craneBoom);
   } else if (tankId === 'valkyrie_hover') {
     // TANK 8: VALKYRIE HOVER — Twin Graviton Accelerator Cannons + Top Tactical Drone Pod!
-    const coreHousing = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 0.52), armorMat);
+    const coreHousing = new THREE.Mesh(plate(1.15, 0.32, 0.52), armorMat);
     coreHousing.position.x = 0.55;
     recoilGroup.add(coreHousing);
 
     for (const zSide of [-1, 1]) {
-      const upperRail = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.075, 0.14), chromeMat);
+      const upperRail = new THREE.Mesh(plate(2.25, 0.075, 0.14), chromeMat);
       upperRail.position.set(1.22, 0.08, zSide * 0.17);
-      const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.075, 0.14), darkSteelMat);
+      const lowerRail = new THREE.Mesh(plate(2.1, 0.075, 0.14), darkSteelMat);
       lowerRail.position.set(1.15, -0.08, zSide * 0.17);
-      const plasmaStrip = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.045, 0.08), glowMat);
+      const plasmaStrip = new THREE.Mesh(plate(1.85, 0.045, 0.08), glowMat);
       plasmaStrip.position.set(1.18, 0, zSide * 0.17);
       recoilGroup.add(upperRail, lowerRail, plasmaStrip);
     }
     muzzlePoint.position.set(2.42, 0, 0);
 
     // Top Tactical Drone Launch Bay
-    const dronePod = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.24, 0.52), darkSteelMat);
+    const dronePod = new THREE.Mesh(plate(0.82, 0.24, 0.52), darkSteelMat);
     dronePod.position.set(-0.72, 0.68, 0);
-    const droneAccent = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.06, 0.44), accentMat);
+    const droneAccent = new THREE.Mesh(plate(0.86, 0.06, 0.44), accentMat);
     droneAccent.position.set(-0.72, 0.81, 0);
     turretGroup.add(dronePod, droneAccent);
   }
@@ -1273,8 +1169,9 @@ export function buildDetailedTank(
   const setWeatherSurface = (weather: 'clear' | 'sunset' | 'rainstorm' | 'blizzard') => {
     if (weather === 'rainstorm') {
       // Wet rain-slicked steel sheen + tactical headlights cutting through the downpour
-      armorMat.roughness = 0.27;
-      armorMat.metalness = 0.58;
+      armorMat.roughness = 0.36;
+      armorMat.metalness = 0.3;
+      armorMat.clearcoat = 0.85;
       armorMat.envMapIntensity = 1.75;
       armorMat.emissive.set('#000000');
       armorMat.emissiveIntensity = 0;
@@ -1285,8 +1182,9 @@ export function buildDetailedTank(
       }
     } else if (weather === 'blizzard') {
       // Cold frosted armor dusting + warm headlights cutting through blizzard fog
-      armorMat.roughness = 0.62;
-      armorMat.metalness = 0.44;
+      armorMat.roughness = 0.86;
+      armorMat.metalness = 0.2;
+      armorMat.clearcoat = 0.1;
       armorMat.envMapIntensity = 1.45;
       armorMat.emissive.set('#cbd5e1');
       armorMat.emissiveIntensity = 0.08;
@@ -1297,8 +1195,9 @@ export function buildDetailedTank(
       }
     } else if (weather === 'sunset') {
       // Warm dusk rim reflections + subtle dusk headlight beams
-      armorMat.roughness = 0.48;
-      armorMat.metalness = 0.52;
+      armorMat.roughness = 0.7;
+      armorMat.metalness = 0.26;
+      armorMat.clearcoat = 0.2;
       armorMat.envMapIntensity = 1.5;
       armorMat.emissive.set('#000000');
       armorMat.emissiveIntensity = 0;
@@ -1309,8 +1208,9 @@ export function buildDetailedTank(
       }
     } else {
       // Standard sunny battlefield matte-satin military coat
-      armorMat.roughness = 0.54;
-      armorMat.metalness = 0.5;
+      armorMat.roughness = 0.78;
+      armorMat.metalness = 0.22;
+      armorMat.clearcoat = 0.16;
       armorMat.envMapIntensity = 1.22;
       armorMat.emissive.set('#000000');
       armorMat.emissiveIntensity = 0;
@@ -1319,6 +1219,16 @@ export function buildDetailedTank(
         b.visible = false;
       }
     }
+  };
+
+  /** Burnt-out look: soot-black paint, dropped gun and a turret knocked off its ring. */
+  const setDestroyed = (destroyed: boolean) => {
+    armorMat.color.set(destroyed ? '#2a2624' : '#ffffff');
+    accentMat.color.set(destroyed ? '#1f1c1a' : accentPaint);
+    glowMat.emissiveIntensity = destroyed ? 0 : 1.08;
+    turretGroup.rotation.set(destroyed ? 0.12 : 0, 0, destroyed ? 0.16 : 0);
+    turretGroup.position.y = destroyed ? 1.1 : 1.02;
+    if (destroyed) gunPivot.rotation.z = -0.18;
   };
 
   const updateAnimation = (dt: number, time: number, windStrength: number) => {
@@ -1372,6 +1282,15 @@ export function buildDetailedTank(
     }
   };
 
+  mergeStaticParts(
+    root,
+    armorMat,
+    hullGroup,
+    new Set<THREE.Material>([
+      armorMat, darkSteelMat, chromeMat, accentMat, glowMat, opticGlassMat, trackMat, rubberMat, canvasMat,
+    ])
+  );
+
   setBarrelElevation(0.32);
 
   return {
@@ -1388,7 +1307,7 @@ export function buildDetailedTank(
     arcBolts,
     wheels,
     trackTexture,
-    frostOverlayMeshes,
+    setDestroyed,
     setBarrelElevation,
     setFacing,
     triggerRecoil,

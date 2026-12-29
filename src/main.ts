@@ -43,7 +43,8 @@ function bootstrap(): void {
     },
     (shareCtx) => {
       shareModal.open(shareCtx);
-    }
+    },
+    showGlobalToast
   );
 
   engine = new GameEngine(

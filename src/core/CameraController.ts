@@ -22,8 +22,24 @@ export class CameraController {
     this.updateCameraTransform();
   }
 
-  public resize(width: number, height: number): void {
-    this.camera.aspect = Math.max(0.4, width / Math.max(1, height));
+  /** Farthest tank from the centre; widens the 100% view when one gets pushed outward. */
+  private reach = 0;
+
+  public setTankReach(x: number, dt: number): void {
+    this.reach += (x - this.reach) * (1 - Math.exp(-3 * dt));
+  }
+
+  /** Share of the viewport height left free between the top bar and the bottom dock. */
+  private freeHeight = 1;
+
+  public resize(width: number, height: number, insets = { top: 0, bottom: 0 }): void {
+    const h = Math.max(1, height);
+    this.camera.aspect = Math.max(0.4, width / h);
+    this.freeHeight = Math.max(0.45, (h - insets.top - insets.bottom) / h);
+    // Shift the picture so its centre sits in the middle of the free area, not under the dock
+    // (upright phones sit a little lower still: sky for the arc instead of empty sea)
+    const lower = width < h ? h * 0.09 : 0;
+    this.camera.setViewOffset(width, h, 0, (insets.bottom - insets.top) / 2 - lower, width, h);
     this.camera.updateProjectionMatrix();
   }
 
@@ -136,13 +152,11 @@ export class CameraController {
   private computeFullStageDistance(): number {
     const halfFovRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
     const tanHalfFov = Math.tan(halfFovRad);
-    const safeAspect = Math.max(0.48, this.camera.aspect);
-
-    // Guarantee ~106m horizontal span (both tanks at +-34m + cliffs + HUD margins)
-    // AND ~56m vertical span (water y=0 to sky trajectory arc + top/bottom HUD clearance)
-    const distForWidth = 106 / (2 * tanHalfFov * safeAspect);
-    const distForHeight = 56 / (2 * tanHalfFov);
-    return Math.max(82, distForWidth, distForHeight);
+    // Both tanks (+-35m) plus the cliffs always fit; tall phones trim the empty sea at the sides
+    const span = Math.max(this.camera.aspect < 0.8 ? 84 : 104, (this.reach + 5) * 2);
+    const distForWidth = span / (2 * tanHalfFov * this.camera.aspect);
+    const distForHeight = 45 / (2 * tanHalfFov * this.freeHeight);
+    return Math.max(66, distForWidth, distForHeight);
   }
 
   public update(dt: number): void {

@@ -1,3 +1,4 @@
+import { disposeGeometries } from './dispose';
 import * as THREE from 'three';
 import { CameraController } from './CameraController';
 import { AimUpdatePayload, InputManager } from './InputManager';
@@ -360,6 +361,8 @@ export class GameEngine {
       },
     });
 
+    // Phones report the old size for a moment while rotating, so follow the stage element itself
+    new ResizeObserver(() => this.handleResize()).observe(canvas.parentElement!);
     window.addEventListener('resize', () => this.handleResize());
     this.startRenderLoop();
   }
@@ -369,7 +372,11 @@ export class GameEngine {
       this.scene.environment = this.weatherEnvMaps[wType];
     }
     this.renderer.toneMappingExposure =
-      wType === 'rainstorm' ? 1.06 : wType === 'sunset' ? 1.2 : wType === 'blizzard' ? 1.18 : 1.16;
+      wType === 'rainstorm' ? 1.3 : wType === 'sunset' ? 1.2 : wType === 'blizzard' ? 1.18 : 1.16;
+
+    this.physics?.fx.particles.setAmbient(
+      wType === 'rainstorm' ? '#66758a' : wType === 'sunset' ? '#e8bb98' : wType === 'blizzard' ? '#dde5ee' : '#ffffff'
+    );
 
     if (this.tanks) {
       for (const t of this.tanks) {
@@ -382,7 +389,8 @@ export class GameEngine {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
-    this.cameraCtrl.resize(w, h);
+    this.input.forceCancelAim();
+    this.cameraCtrl.resize(w, h, this.phase === 'IDLE' ? undefined : this.hud.getInsets());
   }
 
   private tryTriggerMidAirAction(): void {
@@ -422,11 +430,17 @@ export class GameEngine {
     p2.rig.root.position.set(p2.x, p2.y, 0);
   }
 
+  private freeTank(t: BattleTankEntity): void {
+    disposeGeometries(t.rig.root);
+    t.rig.trackTexture.dispose();
+  }
+
   private hotSwapPlayerTank(tankId: TankId): void {
     if (!this.tanks) return;
     this.input.forceCancelAim();
     const old = this.tanks[0];
     this.tanksRootGroup.remove(old.rig.root);
+    this.freeTank(old);
 
     this.currentConfig.playerTankId = tankId;
     localStorage.setItem('pt3d_last_tank', tankId);
@@ -465,6 +479,7 @@ export class GameEngine {
     while (this.tanksRootGroup.children.length > 0) {
       this.tanksRootGroup.remove(this.tanksRootGroup.children[0]);
     }
+    this.tanks?.forEach((t) => this.freeTank(t));
 
     const chosenTerrain: TerrainConceptId =
       config.terrainConcept === 'random'
@@ -522,10 +537,13 @@ export class GameEngine {
     this.hud.initWorldTankTags(this.tanks);
 
     if (isTest) {
-      this.hud.showToast('🧪 QA 테스트 모드 진입: 우측 상단 [🧪 테스트] 버튼으로 전체 항목 검증이 가능합니다.');
+      this.hud.showToast('🧪 QA 테스트 모드 진입: 오른쪽 🧪 버튼에서 모든 항목을 바꿀 수 있습니다');
     }
 
     // DEFAULT ZOOM: 100% Full-Battlefield framing where ALL tanks are visible on one screen!
+    this.phase = 'AIM';
+    this.syncHUD();
+    this.handleResize();
     this.cameraCtrl.showFullOverview(true);
     this.beginTurn(0, true);
   }
@@ -541,7 +559,7 @@ export class GameEngine {
   ): BattleTankEntity {
     const spec = getTankSpecById(tankId);
     const rig = buildDetailedTank(tankId, skinId);
-    rig.root.scale.setScalar(1.18); // Prominent realistic 3D mechanical presence
+    rig.root.scale.setScalar(1.45); // Prominent realistic 3D mechanical presence
     rig.setWeatherSurface?.(this.weather.currentWeather);
     const y = this.terrain.getHeightAt(x);
 
@@ -993,7 +1011,7 @@ export class GameEngine {
               this.beginTurn(this.activeTurnIdx === 0 ? 1 : 0, false);
             }
           }
-        } else if (this.phase === 'AI_THINK') {
+        } else if (this.phase === 'AI_THINK' && this.tanks.every((t) => t.alive)) {
           this.phaseTimer -= dt;
           if (this.phaseTimer <= 0) {
             const shooter = this.tanks[this.activeTurnIdx];
@@ -1015,6 +1033,10 @@ export class GameEngine {
               isOverCancelZone: false,
             });
           }
+        } else if (this.phase === 'AI_THINK') {
+          // Somebody fell off after the turn had already changed
+          this.phase = 'IMPACT_HOLD';
+          this.phaseTimer = 0.9;
         } else if (this.phase === 'PROJECTILE_FLIGHT') {
           if (this.projectiles.activeProjectiles.length > 0) {
             const lead = this.projectiles.activeProjectiles[0];
@@ -1023,15 +1045,18 @@ export class GameEngine {
             this.syncFiringTelemetry();
           } else if (!this.physics.hasPendingActions()) {
             this.phase = 'IMPACT_HOLD';
-            this.phaseTimer = 0.85;
+            // A kill gets time to burn before the result screen covers it
+            this.phaseTimer = this.tanks.every((t) => t.alive) ? 0.95 : 2.2;
             this.syncHUD();
           }
         } else if (this.phase === 'IMPACT_HOLD') {
           const fallingTank = this.tanks.find(
-            (t) => t.alive && Math.abs(t.vy) > 1.8 && t.y < 3.5
+            (t) => t.alive && (Math.abs(t.vy) > 1.8 || Math.abs(t.vx) > 0.6)
           );
           if (fallingTank) {
-            this.cameraCtrl.focusImpact(new THREE.Vector3(fallingTank.x, fallingTank.y, 0));
+            if (fallingTank.y < 3.5) {
+              this.cameraCtrl.focusImpact(new THREE.Vector3(fallingTank.x, fallingTank.y, 0));
+            }
             this.phaseTimer = Math.max(this.phaseTimer, 0.45);
           }
 
@@ -1052,13 +1077,15 @@ export class GameEngine {
           }
         }
 
+        this.cameraCtrl.setTankReach(Math.max(...this.tanks.map((t) => Math.abs(t.x))), dt);
         this.cameraCtrl.update(dt);
         this.hud.updateScreenProjections(this.tanks, this.activeTurnIdx, this.cameraCtrl);
       } else {
         this.cameraCtrl.update(dt);
       }
 
-      this.renderer.render(this.scene, this.cameraCtrl.camera);
+      // The hangar covers the stage completely, so leave the GPU to its 3D viewer
+      if (this.phase !== 'IDLE') this.renderer.render(this.scene, this.cameraCtrl.camera);
       requestAnimationFrame(loop);
     };
 

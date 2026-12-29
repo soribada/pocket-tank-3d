@@ -10,6 +10,8 @@ import {
 import { BattleTankEntity } from '../world/PhysicsSystem';
 import { WEATHER_META, WEATHER_ORDER, WeatherMeta, WeatherType } from '../world/WeatherSystem';
 import { PlayMode } from './TankDetailModal';
+import { enterLandscapeFullscreen } from './fullscreen';
+import { ICON, weaponIcon } from './icons';
 
 export interface MatchSummaryData {
   playerWon: boolean;
@@ -117,7 +119,7 @@ const QA_CHECKLIST_ITEMS: QACheckItem[] = [
   {
     id: 'qa_share_and_dropin',
     title: '10. 친구에게 게임 공유 (📤) & 근거리 자동 합류',
-    howToVerify: '상단 [📤] 공유 모달에서 실전 유저용 링크/초대장 복사 및 [📡 주변 유저 합류] 스탬프 상호작용 확인',
+    howToVerify: '메뉴의 [친구에게 공유]에서 실전 유저용 링크/초대장 복사 및 [📡 주변 유저 합류] 스탬프 상호작용 확인',
   },
 ];
 
@@ -133,6 +135,7 @@ export class BattleHUD {
   private playMode: PlayMode = 'real';
   private tankTagEls: [HTMLElement | null, HTMLElement | null] = [null, null];
   private doubleClaimed = false;
+  private shownSummary: MatchSummaryData | null = null;
   private qaDrawerOpen = false;
   private freeFireActive = false;
   private checkedQaIds = new Set<string>();
@@ -271,81 +274,51 @@ export class BattleHUD {
     }).join('');
 
     this.hudRoot.innerHTML = `
-      <!-- CLEAN UNIFIED TOP BAR -->
-      <header class="hud-top-unified">
-        <div class="hud-top-left">
-          <button id="hud-back-btn" class="hud-icon-btn" type="button" title="격납고로 복귀">
-            ← 격납고
+      <header class="hud-top" id="hud-top">
+        <button id="hud-menu-btn" class="icon-btn" type="button" aria-label="메뉴" aria-expanded="false">${ICON.menu}</button>
+        <div id="hud-p1-card" class="fighter"></div>
+        <div class="hud-timer">
+          <span id="hud-timer-num" class="timer-number">15</span>
+          <span id="hud-turn-title" class="turn-owner-name">내 턴</span>
+        </div>
+        <div id="hud-p2-card" class="fighter enemy"></div>
+        <div class="hud-env">
+          <span id="hud-test-mode-badge" class="hud-test-mode-badge hidden">TEST</span>
+          <button id="hud-terrain-btn" class="env-chip readonly-env-chip" type="button">
+            <span id="hud-terrain-icon">🌿</span><span id="hud-terrain-name" class="env-name"></span>
+            <span id="hud-terrain-cycle-ico" class="hidden">↻</span>
           </button>
-          <div id="hud-p1-card" class="combatant-compact-card"></div>
-        </div>
-
-        <div class="hud-center-console">
-          <span id="hud-test-mode-badge" class="hud-test-mode-badge hidden">🧪 TEST</span>
-          <div class="turn-timer-ring">
-            <span id="hud-timer-num" class="timer-number">15</span>
-            <div class="turn-owner-pill">
-              <span id="hud-turn-title" class="turn-owner-name">내 턴</span>
-              <span id="hud-turn-sub" class="turn-sub-status">드래그 조준</span>
-            </div>
-          </div>
-
-          <div class="hud-divider"></div>
-
-          <div class="env-readout">
-            <button
-              id="hud-terrain-btn"
-              class="weather-cycle-btn readonly-env-chip"
-              type="button"
-              title="현재 전장 지형"
-            >
-              <span id="hud-terrain-icon">🌿</span>
-              <span id="hud-terrain-name">에메랄드 고원</span>
-              <span id="hud-terrain-cycle-ico" class="env-cycle-ico hidden">↻</span>
-            </button>
-
-            <button
-              id="hud-weather-btn"
-              class="weather-cycle-btn readonly-env-chip"
-              type="button"
-              title="현재 기상 상태 (3턴마다 실시간 변화)"
-            >
-              <span id="hud-weather-icon">☀️</span>
-              <span id="hud-weather-name">맑음</span>
-              <span id="hud-weather-cycle-ico" class="env-cycle-ico hidden">↻</span>
-            </button>
-
-            <div class="wind-gauge">
-              <div class="wind-label-row">
-                <span style="color:var(--text-secondary);">바람</span>
-                <span id="hud-wind-text" style="color:var(--accent-cyan);">▶ 1단계</span>
-              </div>
-              <div id="hud-wind-bars" class="wind-bars">
-                <span class="wind-seg on"></span>
-                <span class="wind-seg"></span>
-                <span class="wind-seg"></span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="hud-top-right">
-          <div id="hud-p2-card" class="combatant-compact-card enemy"></div>
-
-          <div class="hud-zoom-cluster">
-            <button id="hud-zoom-out-btn" class="hud-icon-btn" type="button" title="카메라 축소">－</button>
-            <button id="hud-overview-btn" class="hud-icon-btn zoom-readout-btn" type="button" title="전체 탱크 한 화면 기본 뷰(100%) 복귀">
-              <span id="hud-zoom-pct">100%</span>
-            </button>
-            <button id="hud-zoom-in-btn" class="hud-icon-btn" type="button" title="카메라 확대">＋</button>
-            <button id="hud-my-tank-btn" class="hud-icon-btn" type="button" title="내 탱크 위치 포커스">🎯</button>
-            <button id="hud-share-btn" class="hud-icon-btn" type="button" title="친구에게 이 게임 공유하기">📤</button>
-            <button id="hud-qa-btn" class="hud-icon-btn qa-trigger-btn hidden" type="button" title="QA 테스트 컨트롤 및 체크리스트 열기">
-              🧪 테스트
-            </button>
-          </div>
+          <button id="hud-weather-btn" class="env-chip readonly-env-chip" type="button">
+            <span id="hud-weather-icon">☀️</span><span id="hud-weather-name" class="env-name"></span>
+            <span id="hud-weather-cycle-ico" class="hidden">↻</span>
+          </button>
+          <span class="env-chip wind-chip">바람 <strong id="hud-wind-text"></strong></span>
         </div>
       </header>
+
+      <div id="hud-menu" class="hud-menu hidden" role="menu">
+        <div class="hud-menu-zoom">
+          <button id="hud-zoom-out-btn" type="button" aria-label="축소">－</button>
+          <span id="hud-zoom-pct">100%</span>
+          <button id="hud-zoom-in-btn" type="button" aria-label="확대">＋</button>
+        </div>
+        <button id="hud-my-tank-btn" type="button">${ICON.target}내 전차 보기</button>
+        <button id="hud-sound-btn" type="button">${ICON.sound}<span>효과음 켜짐</span></button>
+        <button id="hud-landscape-btn" class="touch-only" type="button">${ICON.rotate}가로 전체화면</button>
+        <button id="hud-share-btn" type="button">${ICON.share}친구에게 공유</button>
+        <button id="hud-back-btn" class="danger" type="button">${ICON.exit}격납고로 나가기</button>
+      </div>
+
+      <div class="hud-tools">
+        <button id="hud-overview-btn" class="icon-btn" type="button" aria-label="전장 전체 보기">${ICON.overview}</button>
+        <button id="hud-stamp-btn" class="icon-btn" type="button" aria-label="리액션 보내기" aria-expanded="false">${ICON.smile}</button>
+        <button id="hud-qa-btn" class="icon-btn qa-trigger-btn hidden" type="button" aria-label="테스트 패널 열기">🧪</button>
+        <div id="hud-stamps" class="hud-stamps hidden" role="group" aria-label="리액션">
+          ${['🔥', '😱', '👍', '🎯', '🌊']
+            .map((st) => `<button type="button" data-stamp="${st}" aria-label="리액션 ${st}">${st}</button>`)
+            .join('')}
+        </div>
+      </div>
 
       <!-- INTERACTIVE QA & SANDBOX TEST DRAWER (ONLY accessible in Test Mode!) -->
       <aside id="qa-test-drawer" class="qa-test-drawer hidden" aria-label="테스트 컨트롤 및 검증 체크리스트">
@@ -359,7 +332,7 @@ export class BattleHUD {
 
         <div class="qa-drawer-scroll">
           <div class="qa-mode-notice">
-            일반 유저가 플레이하는 <strong>[🎮 실전 유저 모드]</strong>에서는 이 패널과 상단 <strong>[🧪 테스트]</strong> 버튼이 완전히 숨겨집니다. (좌측 상단 <strong>[← 격납고]</strong>에서 전환 가능)
+            일반 유저가 플레이하는 <strong>[🎮 실전 유저 모드]</strong>에서는 이 패널과 <strong>[🧪 테스트]</strong> 버튼이 완전히 숨겨집니다. (격납고의 출격 설정에서 전환)
           </div>
 
           <div class="qa-section">
@@ -402,75 +375,61 @@ export class BattleHUD {
 
       <!-- LEFT-BOTTOM DEDICATED CANCEL ZONE -->
       <div id="cancel-shot-zone" class="cancel-shot-zone hidden" aria-label="발사 취소 영역">
-        <span class="cancel-zone-icon">✕</span>
-        <span class="cancel-zone-title">발사 취소</span>
-        <span class="cancel-zone-hint">왼쪽 하단으로 드래그</span>
+        ${ICON.close}
+        <span class="cancel-zone-title">여기에 놓으면 취소</span>
       </div>
 
-      <!-- CLEAN UNIFIED BOTTOM DOCK (Dedicated Firing Telemetry + Weapons + Reactions) -->
-      <footer class="hud-bottom-stack">
-        <!-- SEPARATE DEDICATED FIRING TELEMETRY PANEL -->
-        <div id="fire-telemetry-panel" class="fire-telemetry-panel" aria-label="사격 통제 제원 계기판">
-          <div class="telemetry-cell angle-cell">
-            <span class="telemetry-label">발사 각도 (ANGLE)</span>
-            <div class="telemetry-value-row">
-              <strong id="tel-angle-val" class="telemetry-big-num">26° ↗</strong>
-              <span id="tel-prev-angle" class="telemetry-prev-tag">이전 --°</span>
-            </div>
+      <footer class="hud-dock" id="hud-dock">
+        <div id="fire-telemetry-panel" class="fire-telemetry-panel" aria-label="사격 제원">
+          <div class="tel tel-angle">
+            <small>각도</small>
+            <strong id="tel-angle-val">26°</strong>
           </div>
-
-          <div class="telemetry-cell power-cell">
-            <div class="telemetry-power-header">
-              <span class="telemetry-label">발사 파워 (POWER)</span>
-              <div class="telemetry-power-nums">
-                <strong id="tel-power-val" class="telemetry-big-num">0%</strong>
-                <span id="tel-prev-power" class="telemetry-prev-tag">이전 --%</span>
-              </div>
-            </div>
+          <div class="tel tel-power">
+            <small>파워</small>
             <div class="telemetry-gauge-track">
               <div id="tel-power-fill" class="telemetry-gauge-fill" style="width:0%"></div>
               <div id="tel-prev-marker" class="telemetry-prev-marker hidden" title="직전 발사 파워"></div>
             </div>
+            <strong id="tel-power-val">0%</strong>
           </div>
-
-          <div class="telemetry-cell range-cell">
-            <span class="telemetry-label">표적 거리 · 탄도 보정</span>
-            <div class="telemetry-range-row">
-              <strong id="tel-dist-val" class="telemetry-mid-num">적 거리 340m</strong>
-              <span id="tel-wind-note" class="telemetry-note-chip">표준 탄도</span>
-            </div>
+          <div class="tel tel-range">
+            <strong id="tel-dist-val"></strong>
+            <small id="tel-wind-note"></small>
           </div>
-
-          <div class="telemetry-cell action-cell">
-            <button
-              id="tel-action-btn"
-              type="button"
-              class="telemetry-action-btn"
-              disabled
-            >
-              <span class="telemetry-label" style="color:inherit;">미사일 컨셉 액션</span>
-              <strong id="tel-action-text" style="font-size:12px;">드래그하여 사격</strong>
-            </button>
-          </div>
+          <button id="tel-action-btn" type="button" class="telemetry-action-btn" disabled>
+            <span id="tel-action-text"></span>
+          </button>
         </div>
-
-        <!-- WEAPON SLOTS & REACTIONS BAR -->
-        <div class="hud-bottom-bar">
-          <div id="hud-weapon-bar" class="weapon-bar" role="group" aria-label="전용 무기 슬롯"></div>
-          <div class="stamp-bar" role="group" aria-label="스탬프 리액션 및 사운드">
-            ${['🔥', '😱', '👍', '🎯', '🌊']
-              .map(
-                (st) =>
-                  `<button type="button" class="stamp-btn" data-stamp="${st}" title="리액션 보내기">${st}</button>`
-              )
-              .join('')}
-            <button id="hud-sound-btn" class="stamp-btn" type="button" title="효과음 켜기/끄기">🔊</button>
-          </div>
-        </div>
+        <div id="hud-weapon-bar" class="weapon-bar" role="group" aria-label="무기 선택"></div>
       </footer>
     `;
 
     this.updateQaProgressCount();
+
+    const popover = (btnSel: string, panelSel: string) => {
+      const btn = this.hudRoot.querySelector(btnSel) as HTMLElement;
+      const panel = this.hudRoot.querySelector(panelSel) as HTMLElement;
+      const set = (open: boolean) => {
+        panel.classList.toggle('hidden', !open);
+        btn.setAttribute('aria-expanded', String(open));
+      };
+      btn.addEventListener('click', () => set(panel.classList.contains('hidden')));
+      // Any press elsewhere, including on the battlefield, closes it
+      document.addEventListener('pointerdown', (e) => {
+        const t = e.target as Node;
+        if (!panel.contains(t) && !btn.contains(t)) set(false);
+      });
+      return () => set(false);
+    };
+    const closeMenu = popover('#hud-menu-btn', '#hud-menu');
+    const closeStamps = popover('#hud-stamp-btn', '#hud-stamps');
+    for (const id of ['#hud-my-tank-btn', '#hud-share-btn', '#hud-back-btn', '#hud-landscape-btn']) {
+      this.hudRoot.querySelector(id)?.addEventListener('click', closeMenu);
+    }
+    this.hudRoot.querySelector('#hud-landscape-btn')?.addEventListener('click', () => {
+      void enterLandscapeFullscreen((m) => this.showToast(m));
+    });
 
     // Top bar bindings
     this.hudRoot.querySelector('#hud-back-btn')?.addEventListener('click', () => {
@@ -577,13 +536,16 @@ export class BattleHUD {
 
     this.hudRoot.querySelector('#hud-sound-btn')?.addEventListener('click', (e) => {
       const muted = this.callbacks.onToggleSound();
-      (e.currentTarget as HTMLButtonElement).textContent = muted ? '🔇' : '🔊';
+      (e.currentTarget as HTMLButtonElement).innerHTML = muted
+        ? `${ICON.mute}<span>효과음 꺼짐</span>`
+        : `${ICON.sound}<span>효과음 켜짐</span>`;
     });
 
     this.hudRoot.querySelectorAll<HTMLButtonElement>('[data-stamp]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const st = btn.dataset.stamp;
         if (st) this.callbacks.onSendStamp(st);
+        closeStamps();
       });
     });
 
@@ -608,9 +570,9 @@ export class BattleHUD {
     this.worldLabelsLayer.innerHTML = '';
     tanks.forEach((t, idx) => {
       const el = document.createElement('div');
-      el.className = 'world-tank-tag';
+      el.className = `world-tank-tag ${idx === 1 ? 'enemy' : ''}`;
       el.innerHTML = `
-        <span class="world-tag-name" id="wtag-name-${idx}">${t.name}</span>
+        <span class="world-tag-name" id="wtag-name-${idx}">${idx === 0 ? '나' : t.isAI ? '적' : '2P'}</span>
         <div class="world-hp-mini">
           <div class="world-hp-fill ${idx === 1 ? 'enemy' : ''}" id="wtag-hp-${idx}" style="width:100%"></div>
         </div>
@@ -621,69 +583,30 @@ export class BattleHUD {
   }
 
   public updateFiringTelemetry(state: FiringTelemetryState): void {
-    const angleEl = this.hudRoot.querySelector('#tel-angle-val') as HTMLElement | null;
-    const prevAngleEl = this.hudRoot.querySelector('#tel-prev-angle') as HTMLElement | null;
-    const powerEl = this.hudRoot.querySelector('#tel-power-val') as HTMLElement | null;
-    const prevPowerEl = this.hudRoot.querySelector('#tel-prev-power') as HTMLElement | null;
-    const fillEl = this.hudRoot.querySelector('#tel-power-fill') as HTMLElement | null;
-    const markerEl = this.hudRoot.querySelector('#tel-prev-marker') as HTMLElement | null;
-    const distEl = this.hudRoot.querySelector('#tel-dist-val') as HTMLElement | null;
-    const windNoteEl = this.hudRoot.querySelector('#tel-wind-note') as HTMLElement | null;
-    const actionBtn = this.hudRoot.querySelector('#tel-action-btn') as HTMLButtonElement | null;
-    const actionText = this.hudRoot.querySelector('#tel-action-text') as HTMLElement | null;
+    const $ = (id: string) => this.hudRoot.querySelector(id) as HTMLElement;
+    const setText = (el: HTMLElement, v: string) => {
+      if (el.textContent !== v) el.textContent = v;
+    };
+    setText($('#tel-angle-val'), `${state.liveAngleDeg}° ${state.facing === 1 ? '↗' : '↖'}`);
 
-    if (!angleEl || !powerEl || !fillEl) return;
-
-    const dirArrow = state.facing === 1 ? '↗' : '↖';
-    angleEl.textContent = `${state.liveAngleDeg}° ${dirArrow}`;
-    if (prevAngleEl) {
-      prevAngleEl.textContent =
-        state.prevAngleDeg !== null ? `이전 ${state.prevAngleDeg}°` : '이전 --°';
-    }
-
-    const displayPower = state.isAiming
-      ? state.livePowerPct
-      : state.prevPowerPct !== null
-      ? state.prevPowerPct
-      : 0;
-    powerEl.textContent = state.isAiming
-      ? `${state.livePowerPct}%`
-      : state.prevPowerPct !== null
-      ? `${state.prevPowerPct}%`
-      : '대기';
-    powerEl.style.color = state.isAiming ? 'var(--accent-amber)' : 'var(--text-primary)';
-
-    if (prevPowerEl) {
-      prevPowerEl.textContent =
-        state.prevPowerPct !== null ? `이전 ${state.prevPowerPct}%` : '첫 사격';
-    }
-
-    fillEl.style.width = `${displayPower}%`;
+    // Between shots the gauge rests on the previous shot so it can be repeated or corrected
+    const power = state.isAiming ? state.livePowerPct : state.prevPowerPct ?? 0;
+    setText($('#tel-power-val'), state.isAiming || state.prevPowerPct !== null ? `${power}%` : '–');
+    const fillEl = $('#tel-power-fill');
+    fillEl.style.width = `${power}%`;
     fillEl.classList.toggle('live-aim', state.isAiming);
+    const markerEl = $('#tel-prev-marker');
+    markerEl.classList.toggle('hidden', state.prevPowerPct === null);
+    markerEl.style.left = `${state.prevPowerPct ?? 0}%`;
 
-    if (markerEl) {
-      if (state.prevPowerPct !== null) {
-        markerEl.classList.remove('hidden');
-        markerEl.style.left = `${state.prevPowerPct}%`;
-      } else {
-        markerEl.classList.add('hidden');
-      }
-    }
+    setText($('#tel-dist-val'), `${state.distanceMeters}m`);
+    setText($('#tel-wind-note'), state.windNote);
 
-    if (distEl) distEl.textContent = `적 거리 ${state.distanceMeters}m`;
-    if (windNoteEl) windNoteEl.textContent = state.windNote;
-
-    if (actionBtn && actionText) {
-      if (state.canTriggerMidAirAction && state.midAirActionLabel) {
-        actionBtn.disabled = false;
-        actionBtn.classList.add('ready-pulse');
-        actionText.textContent = `⚡ ${state.midAirActionLabel} [SPACE]`;
-      } else {
-        actionBtn.disabled = true;
-        actionBtn.classList.remove('ready-pulse');
-        actionText.textContent = state.conceptActionText;
-      }
-    }
+    this.hudRoot.classList.toggle('aiming', state.isAiming);
+    const ready = state.canTriggerMidAirAction && Boolean(state.midAirActionLabel);
+    $('#fire-telemetry-panel').classList.toggle('action-ready', ready);
+    ($('#tel-action-btn') as HTMLButtonElement).disabled = !ready;
+    setText($('#tel-action-text'), ready ? `⚡ ${state.midAirActionLabel}` : '');
   }
 
   public syncState(
@@ -709,23 +632,17 @@ export class BattleHUD {
 
     const activeTank = tanks[activeTurnIdx];
     const titleEl = this.hudRoot.querySelector('#hud-turn-title') as HTMLElement;
-    const subEl = this.hudRoot.querySelector('#hud-turn-sub') as HTMLElement;
-
-    if (phaseLabel === 'KILLCAM') {
-      titleEl.textContent = '🎥 킬캠 리플레이';
-      subEl.textContent = '결정타 포격 재생 중';
-    } else if (activeTurnIdx === 0) {
-      titleEl.textContent =
-        this.freeFireActive && this.playMode === 'test'
-          ? `🎯 자유 사격 (${activeTank.spec.name})`
-          : `내 턴 (${activeTank.spec.name})`;
-      subEl.textContent =
-        phaseLabel === 'AIM' ? '드래그 조준 · 황금점선=이전50%' : '포탄 비행 중 (줌 유지)';
-    } else {
-      titleEl.textContent = `${activeTank.name} 턴`;
-      subEl.textContent =
-        activeTank.isAI && !activeTank.isNearbyHuman ? '탄도 계산 중...' : '포격 진행 중...';
-    }
+    titleEl.textContent =
+      phaseLabel === 'KILLCAM'
+        ? '리플레이'
+        : activeTurnIdx === 0
+        ? phaseLabel === 'AIM'
+          ? '내 턴'
+          : '비행 중'
+        : activeTank.isAI
+        ? '상대 턴'
+        : '2P 턴';
+    this.hudRoot.classList.toggle('can-aim', phaseLabel === 'AIM' && !activeTank.isAI);
 
     // Terrain, Weather & Zoom Percent
     (this.hudRoot.querySelector('#hud-terrain-icon') as HTMLElement).textContent =
@@ -742,16 +659,8 @@ export class BattleHUD {
     const absWind = Math.abs(windLevel);
     const arrow = windLevel >= 0 ? '▶'.repeat(absWind || 1) : '◀'.repeat(absWind || 1);
     const windText = this.hudRoot.querySelector('#hud-wind-text') as HTMLElement;
-    windText.textContent = `${arrow} ${absWind}단계`;
-    windText.style.color = absWind >= 3 ? 'var(--accent-amber)' : 'var(--accent-cyan)';
-
-    const barsEl = this.hudRoot.querySelector('#hud-wind-bars') as HTMLElement;
-    barsEl.innerHTML = [1, 2, 3]
-      .map(
-        (lvl) =>
-          `<span class="wind-seg ${lvl <= absWind ? (absWind >= 3 ? 'on strong' : 'on') : ''}"></span>`
-      )
-      .join('');
+    windText.textContent = absWind === 0 ? '없음' : `${arrow} ${absWind}`;
+    windText.classList.toggle('strong', absWind >= 3);
 
     if (this.playMode === 'test') {
       this.hudRoot.querySelectorAll<HTMLButtonElement>('[data-qa-tank]').forEach((btn) => {
@@ -800,76 +709,75 @@ export class BattleHUD {
   ): void {
     if (!el) return;
     const pct = Math.max(0, Math.round((t.hp / t.maxHp) * 100));
-    const badgeType = idx === 0 ? '' : t.isNearbyHuman ? 'nearby' : t.isAI ? 'ai' : 'nearby';
-    const badgeLabel =
-      idx === 0 ? 'ME' : t.isNearbyHuman ? '📡 주변' : t.isAI ? '🤖 AI' : '👥 2P';
-
     const debuffs: string[] = [];
-    if (t.frozenTurns > 0) debuffs.push(`<span class="debuff-chip">❄️빙결</span>`);
-    if (t.empTurns > 0) debuffs.push(`<span class="debuff-chip emp">⚡EMP</span>`);
+    if (t.frozenTurns > 0) debuffs.push(`<span class="debuff-chip">❄️</span>`);
+    if (t.empTurns > 0) debuffs.push(`<span class="debuff-chip emp">EMP</span>`);
     if (t.spec.id === 'volt_tesla' && weatherMeta.teslaSynergy) {
       debuffs.push(`<span class="debuff-chip emp">⚡1.3x</span>`);
     }
 
     el.classList.toggle('active-turn', isTurn);
-    el.innerHTML = `
-      <div class="combatant-top">
-        <span class="combatant-name-trunc">${t.name} · <strong>${t.spec.name}</strong></span>
-        <span class="player-badge-tag ${badgeType}">${badgeLabel}</span>
+    this.setHtml(
+      el,
+      `<div class="fighter-top">
+        <span class="fighter-name">${idx === 1 && t.isNearbyHuman ? `📡 ${t.name}` : t.spec.name}</span>
+        ${debuffs.join('')}
+        <strong class="fighter-hp">${t.hp}</strong>
       </div>
-      <div class="combatant-bar-line">
-        <div class="hp-bar-outer" style="flex:1;">
-          <div class="hp-bar-inner ${idx === 1 ? 'enemy' : ''}" style="width:${pct}%"></div>
-        </div>
-        <span class="combatant-hp-num">${debuffs.join('')} ${t.hp}</span>
-      </div>
-    `;
+      <div class="hp-bar-outer"><div class="hp-bar-inner ${idx === 1 ? 'enemy' : ''}" style="width:${pct}%"></div></div>`
+    );
+  }
+
+  /** Skips identical markup: the HUD syncs every second and a rebuild would swallow a tap in progress. */
+  private lastHtml = new WeakMap<HTMLElement, string>();
+  private setHtml(el: HTMLElement, html: string): boolean {
+    if (this.lastHtml.get(el) === html) return false;
+    this.lastHtml.set(el, html);
+    el.innerHTML = html;
+    return true;
   }
 
   private renderWeaponBar(tank: BattleTankEntity, weatherMeta: WeatherMeta): void {
     const bar = this.hudRoot.querySelector('#hud-weapon-bar') as HTMLElement;
-    bar.innerHTML = tank.spec.weapons
+    const html = tank.spec.weapons
       .map((w, idx) => {
         const slot = idx as 0 | 1 | 2;
         const ammo = tank.ammo[slot];
         const isSealed = slot > 0 && tank.empTurns > 0;
-        const outOfAmmo = ammo === 0;
-        const disabled = isSealed || outOfAmmo;
         const isSelected = tank.selectedSlot === slot;
-
-        const ammoText = isSealed ? '⚡EMP봉인' : ammo < 0 ? '∞ 무제한' : `${ammo}발`;
-        const synergyNote =
-          w.behavior === 'thunder_synergy' && weatherMeta.teslaSynergy
-            ? '⚡시너지 1.3x!'
-            : w.actionLabel
-            ? `⚡${w.shortTag}`
-            : w.shortTag;
-
+        const boosted = w.behavior === 'thunder_synergy' && weatherMeta.teslaSynergy;
         return `
           <button
             type="button"
             id="weapon-slot-btn-${slot + 1}"
-            class="weapon-btn ${isSelected ? 'selected' : ''} ${isSealed ? 'sealed' : ''}"
+            class="weapon-btn ${isSelected ? 'selected' : ''}"
+            aria-pressed="${isSelected}"
             data-wslot="${slot}"
-            ${disabled ? 'disabled' : ''}
+            ${isSealed || ammo === 0 ? 'disabled' : ''}
           >
-            <div class="weapon-btn-top">
-              <span class="weapon-key-num">SLOT ${slot + 1}</span>
-              <span class="weapon-ammo-pill">${ammoText}</span>
-            </div>
-            <span class="weapon-btn-title">${w.name}</span>
-            <span class="weapon-btn-sub">${synergyNote}</span>
-          </button>
-        `;
+            <span class="weapon-icon">${weaponIcon(w.warheadVisual)}</span>
+            <span class="weapon-text">
+              <strong>${w.name}</strong>
+              <small>${boosted ? '화력 1.3배' : w.shortTag}</small>
+            </span>
+            <span class="weapon-ammo">${isSealed ? '봉인' : ammo < 0 ? '∞' : ammo}</span>
+          </button>`;
       })
       .join('');
+    if (!this.setHtml(bar, html)) return;
 
     bar.querySelectorAll<HTMLButtonElement>('[data-wslot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const slot = Number(btn.dataset.wslot) as 0 | 1 | 2;
-        this.callbacks.onSelectWeaponSlot(slot);
+        this.callbacks.onSelectWeaponSlot(Number(btn.dataset.wslot) as 0 | 1 | 2);
       });
     });
+  }
+
+  /** Pixels covered by the top bar and the bottom dock; the camera frames the battle between them. */
+  public getInsets(): { top: number; bottom: number } {
+    const top = this.hudRoot.querySelector('#hud-top')!.getBoundingClientRect();
+    const dock = this.hudRoot.querySelector('#hud-dock')!.getBoundingClientRect();
+    return { top: top.bottom, bottom: window.innerHeight - dock.top };
   }
 
   public updateScreenProjections(
@@ -887,15 +795,13 @@ export class BattleHUD {
         el.style.display = 'none';
         return;
       }
-      const proj = cameraCtrl.projectToScreen(new THREE.Vector3(t.x, t.y + 2.75, 0), vw, vh);
+      const proj = cameraCtrl.projectToScreen(new THREE.Vector3(t.x, t.y + 3.5, 0), vw, vh);
       if (!proj.inView) {
         el.style.display = 'none';
       } else {
         el.style.display = 'flex';
         el.style.left = `${proj.x}px`;
         el.style.top = `${proj.y}px`;
-        const nameSpan = el.querySelector(`#wtag-name-${idx}`);
-        if (nameSpan) nameSpan.textContent = `${t.spec.name}`;
         const hpFill = el.querySelector(`#wtag-hp-${idx}`) as HTMLElement | null;
         if (hpFill) hpFill.style.width = `${Math.max(0, (t.hp / t.maxHp) * 100)}%`;
       }
@@ -920,7 +826,7 @@ export class BattleHUD {
       this.edgeIndicatorBtn.classList.remove('hidden');
       const distMeters = Math.round(Math.abs(enemyTank.x - myTank.x) * 5.2);
       const isRight = enemyTank.x >= myTank.x;
-      const clampedY = Math.max(110, Math.min(vh - 165, enemyProj.y));
+      const clampedY = Math.max(100, Math.min(vh - 150, enemyProj.y));
 
       this.edgeIndicatorBtn.style.top = `${clampedY}px`;
       if (isRight) {
@@ -946,9 +852,10 @@ export class BattleHUD {
     el.className = 'floating-combat-text';
     el.textContent = text;
     el.style.color = color;
-    el.style.left = `${Math.max(48, Math.min(window.innerWidth - 48, proj.x))}px`;
     el.style.top = `${Math.max(70, Math.min(window.innerHeight - 130, proj.y))}px`;
     this.worldLabelsLayer.appendChild(el);
+    const half = el.offsetWidth * 0.56 + 6; // the text pops to 112%
+    el.style.left = `${Math.max(half, Math.min(window.innerWidth - half, proj.x))}px`;
     setTimeout(() => el.remove(), 1280);
   }
 
@@ -956,6 +863,7 @@ export class BattleHUD {
     const toast = document.createElement('div');
     toast.className = `game-toast ${isBungee ? 'bungee' : ''}`;
     toast.textContent = message;
+    while (this.toastContainer.children.length > 1) this.toastContainer.firstElementChild!.remove();
     this.toastContainer.appendChild(toast);
     setTimeout(() => {
       toast.style.opacity = '0';
@@ -965,86 +873,43 @@ export class BattleHUD {
   }
 
   public showResultModal(summary: MatchSummaryData): void {
-    this.doubleClaimed = false;
+    // The replay reopens the same result, which must not pay out twice
+    if (summary !== this.shownSummary) this.doubleClaimed = false;
+    this.shownSummary = summary;
     this.resultModal.classList.remove('hidden');
 
     const totalEarned = summary.baseCoins + summary.bungeeBonusCoins;
-    const headline = summary.bungeeFinish
-      ? summary.playerWon
-        ? '🌊 번지(낙사) 한 방 역전승!'
-        : '🌊 번지(낙사) 패배!'
-      : summary.playerWon
-      ? '🏆 전투 승리 (VICTORY)!'
-      : '💥 전투 종료 (DEFEAT)';
+    const headline = summary.playerWon ? '승리' : '패배';
+    const how = summary.bungeeFinish ? '번지 KO' : '격파';
 
     this.resultModal.innerHTML = `
-      <div class="overlay-shell" style="max-width:680px;">
-        <header class="overlay-header">
-          <div class="modal-header-bar">
-            <div>
-              <div class="brand-kicker">BATTLE REPORT &amp; 15s KILLCAM HIGHLIGHT</div>
-              <h2 style="margin:2px 0 0;font-size:19px;font-weight:900;">전투 결과 리포트</h2>
-            </div>
-          </div>
-        </header>
-
-        <div class="overlay-scroll">
-          <div class="result-hero-banner">
-            <span class="result-kicker">${summary.winnerName} 최종 승리</span>
-            <h3 class="result-headline ${summary.playerWon ? 'win' : 'lose'}">${headline}</h3>
-            <p style="margin:0;font-size:13px;color:var(--text-secondary);">
-              결정타 무기: <strong style="color:var(--text-primary);">${summary.finishWeaponName}</strong>
-              ${summary.bungeeFinish ? ' · 지형 붕괴 낙사 달성!' : ''}
-            </p>
-          </div>
-
-          <div class="killcam-summary-grid">
-            <div class="metric-tile">
-              <span class="metric-tile-label">진행 턴 수</span>
-              <span class="metric-tile-value">${summary.turnsPlayed} TURN</span>
-            </div>
-            <div class="metric-tile">
-              <span class="metric-tile-label">누적 포격 피해량</span>
-              <span class="metric-tile-value">${summary.totalPlayerDamage} DMG</span>
-            </div>
-            <div class="metric-tile">
-              <span class="metric-tile-label">기본 전투 보상</span>
-              <span class="metric-tile-value" style="color:var(--accent-amber);">+${summary.baseCoins} 🪙</span>
-            </div>
-            <div class="metric-tile">
-              <span class="metric-tile-label">번지 KO 보너스</span>
-              <span class="metric-tile-value" style="color:var(--accent-cyan);">+${summary.bungeeBonusCoins} 🪙</span>
-            </div>
-          </div>
-
-          <div class="action-row-wrap">
+      <div class="result ${summary.playerWon ? 'win' : 'lose'}">
+        <div class="result-main overlay-scroll">
+          <h2 class="result-headline">${headline}</h2>
+          <p class="result-how">${summary.winnerName} · <strong>${summary.finishWeaponName}</strong> ${how}</p>
+          <div class="result-coins">🪙 +${totalEarned}${
+            summary.bungeeBonusCoins > 0 ? `<small>번지 보너스 ${summary.bungeeBonusCoins} 포함</small>` : ''
+          }</div>
+          <dl class="result-stats">
+            <div><dt>입힌 피해</dt><dd>${summary.totalPlayerDamage}</dd></div>
+            <div><dt>진행 턴</dt><dd>${summary.turnsPlayed}</dd></div>
+          </dl>
+        </div>
+        <div class="result-actions">
+          <button id="res-rematch-btn" class="primary-deploy-btn" type="button">다시 출격</button>
+          <button id="res-double-coin-btn" class="secondary-action-btn gold" type="button" ${this.doubleClaimed ? 'disabled' : ''}>${
+            this.doubleClaimed ? `코인 ${totalEarned} 추가 지급 완료` : `코인 2배 받기 (+${totalEarned})`
+          }</button>
+          <div class="result-row">
             ${
               summary.hasKillcam
-                ? `<button id="res-replay-killcam-btn" class="secondary-action-btn" type="button">
-                    🎥 피니시 킬캠 리플레이 재생
-                  </button>`
+                ? '<button id="res-replay-killcam-btn" class="secondary-action-btn" type="button">리플레이</button>'
                 : ''
             }
-            <button id="res-double-coin-btn" class="secondary-action-btn" type="button" style="border-color:var(--border-amber);color:var(--accent-amber);">
-              🎬 코인 2배 보너스 받기 (+${totalEarned} 🪙)
-            </button>
-            <button id="res-share-clip-btn" class="secondary-action-btn share-highlight-btn" type="button">
-              📤 친구에게 게임 &amp; 하이라이트 공유
-            </button>
+            <button id="res-share-clip-btn" class="secondary-action-btn" type="button">공유</button>
+            <button id="res-hangar-btn" class="secondary-action-btn" type="button">격납고</button>
           </div>
         </div>
-
-        <footer class="overlay-footer">
-          <div class="hangar-footer-inner">
-            <button id="res-hangar-btn" class="secondary-action-btn" type="button">
-              격납고에서 전차·모드 변경
-            </button>
-            <button id="res-rematch-btn" class="primary-deploy-btn" type="button">
-              <span>같은 설정으로 1탭 즉시 재출격</span>
-              <span>▶</span>
-            </button>
-          </div>
-        </footer>
       </div>
     `;
 
@@ -1058,7 +923,7 @@ export class BattleHUD {
       if (this.doubleClaimed) return;
       this.doubleClaimed = true;
       doubleBtn.disabled = true;
-      doubleBtn.textContent = `✓ 코인 2배 지급 완료 (+${totalEarned} 🪙)`;
+      doubleBtn.textContent = `코인 ${totalEarned} 추가 지급 완료`;
       this.callbacks.onClaimDoubleCoins(totalEarned);
     });
 

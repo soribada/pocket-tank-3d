@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { BuiltTankRig } from '../entities/TankModelBuilder';
-import { ActiveProjectile, ProjectileManager } from '../entities/Projectile';
+import { ActiveProjectile, ProjectileManager, TRAIL_POINTS } from '../entities/Projectile';
 import { TankSpec, TrailOption, WeaponSpec } from '../entities/TankSpecs';
+import { ExplosionFX } from './ExplosionFX';
 import { MAX_X, MIN_X, TerrainSystem, WATER_LEVEL } from './TerrainSystem';
 import { WeatherSystem } from './WeatherSystem';
 
@@ -64,6 +65,8 @@ export class PhysicsSystem {
   private effects: VisualEffectItem[] = [];
   private scheduledSpawns: PendingTimedSpawn[] = [];
   private exhaustTimer = 0;
+  public readonly fx: ExplosionFX;
+  private wrecks = new WeakMap<BuiltTankRig, boolean>();
 
   constructor(
     scene: THREE.Scene,
@@ -77,6 +80,7 @@ export class PhysicsSystem {
     this.projectiles = projectiles;
     this.callbacks = callbacks;
     scene.add(this.fxGroup);
+    this.fx = new ExplosionFX(scene);
   }
 
   public clearEffects(): void {
@@ -85,6 +89,7 @@ export class PhysicsSystem {
     }
     this.effects = [];
     this.scheduledSpawns = [];
+    this.fx.clear();
   }
 
   public hasPendingActions(): boolean {
@@ -199,7 +204,8 @@ export class PhysicsSystem {
     const vy = Math.sin(worldLaunchAngleRad) * baseSpeed;
 
     shooter.rig.triggerRecoil();
-    this.spawnMuzzleFlash(muzzleWorld, weapon.color);
+    const muzzleDir = new THREE.Vector3(vx, vy, 0).normalize();
+    this.fx.muzzleBlast(muzzleWorld, muzzleDir, weapon.color, weapon.slot === 3);
 
     if (weapon.behavior === 'spread_3') {
       const offsets = [-0.058, 0, 0.058];
@@ -226,7 +232,7 @@ export class PhysicsSystem {
           shooter.rig.muzzlePoint.getWorldPosition(m2);
           m2.z = 0;
           const vel2 = new THREE.Vector3(vx * 1.018, vy * 0.99, 0);
-          this.spawnMuzzleFlash(m2, weapon.color);
+          this.fx.muzzleBlast(m2, muzzleDir, weapon.color, false);
           this.projectiles.spawnProjectile(shooter.index, weapon, m2, vel2, trailId, {
             isSubMunition: true,
           });
@@ -311,9 +317,18 @@ export class PhysicsSystem {
     if (emitExhaust) this.exhaustTimer = 0.18;
 
     const isLava = this.terrain.currentConceptId === 'volcanic_caldera';
+    this.fx.setSoil(this.terrain.currentConceptId);
 
     for (const tank of tanks) {
-      if (!tank.alive) continue;
+      const wrecked = !tank.alive && !tank.bungeeEliminated;
+      if (wrecked !== (this.wrecks.get(tank.rig) ?? false)) {
+        this.wrecks.set(tank.rig, wrecked);
+        tank.rig.setDestroyed(wrecked);
+      }
+      // A wreck keeps falling and settling like a live tank until it has sunk
+      const sunk = tank.y <= WATER_LEVEL - 0.5;
+      if (!tank.alive && (!wrecked || sunk)) continue;
+      if (wrecked && Math.random() < dt * 26) this.fx.wreckSmoke(tank.x, tank.y);
 
       if (Math.abs(tank.vx) > 0.02) {
         tank.x += tank.vx * dt;
@@ -341,6 +356,13 @@ export class PhysicsSystem {
         tank.vy = 0;
       }
 
+      if (wrecked && tank.y <= WATER_LEVEL + 0.08) {
+        // Already counted as a kill: sink it without scoring a bungee KO
+        tank.y = WATER_LEVEL - 0.6;
+        tank.rig.root.position.set(tank.x, tank.y, 0);
+        this.spawnWaterPlume(new THREE.Vector3(tank.x, WATER_LEVEL, 0), isLava);
+        continue;
+      }
       if (tank.y <= WATER_LEVEL + 0.08) {
         tank.alive = false;
         tank.bungeeEliminated = true;
@@ -360,6 +382,7 @@ export class PhysicsSystem {
       const targetSlope = this.terrain.getSlopeAngleAt(tank.x);
       tank.rig.root.position.set(tank.x, tank.y, 0);
       tank.rig.root.rotation.z += (targetSlope - tank.rig.root.rotation.z) * Math.min(1, dt * 12);
+      if (wrecked) continue;
 
       tank.rig.setFacing(tank.facing);
       tank.rig.setBarrelElevation(tank.aimAngleRad);
@@ -382,16 +405,9 @@ export class PhysicsSystem {
       p.age += dt;
       const prevVy = p.velocity.y;
 
-      // Animate 3D Warhead Spinning / Orbiting Parts!
       if (p.spinPart) {
-        p.spinPart.rotation.x += dt * 16.0;
-        if (p.weapon.warheadVisual === 'bounce_disc') {
-          p.spinPart.rotation.y += dt * 14.0;
-        }
-      }
-      if (p.ringPart) {
-        p.ringPart.rotation.x += dt * 9.0;
-        p.ringPart.rotation.y += dt * 11.0;
+        if (p.weapon.warheadVisual === 'bounce_disc') p.spinPart.rotation.z -= dt * 18;
+        else p.spinPart.rotation.x += dt * 16;
       }
 
       // Plasma Bolt periodic electromagnetic wake rings
@@ -485,15 +501,26 @@ export class PhysicsSystem {
         }
       }
 
+      const speed = Math.max(0.01, p.velocity.length());
+      const tailFrom = p.position.clone().addScaledVector(p.velocity, p.tailOffset / speed);
       p.position.addScaledVector(p.velocity, dt);
       p.mesh.position.copy(p.position);
 
       const heading = Math.atan2(p.velocity.y, p.velocity.x);
       p.mesh.rotation.z = heading;
+      this.fx.trail(
+        tailFrom,
+        p.position.clone().addScaledVector(p.velocity, p.tailOffset / speed),
+        p.isRocket,
+        p.exhaustColor,
+        p.modelScale / 1.75,
+        p.customTrail
+      );
 
       p.trailPositions.push(p.position.clone());
-      if (p.trailPositions.length > 28) p.trailPositions.shift();
+      if (p.trailPositions.length > TRAIL_POINTS) p.trailPositions.shift();
       p.trailLine.geometry.setFromPoints(p.trailPositions);
+      p.trailLine.geometry.setDrawRange(0, p.trailPositions.length);
 
       if (p.recordForHistory) {
         p.recordedPath.push(p.position.clone());
@@ -515,7 +542,7 @@ export class PhysicsSystem {
         if (tank.index === p.ownerIndex && p.age < 0.22) continue;
         const dx = p.position.x - tank.x;
         const dy = p.position.y - (tank.y + 1.0);
-        if (Math.abs(dx) < 1.95 && Math.abs(dy) < 1.35) {
+        if (Math.abs(dx) < 2.3 && Math.abs(dy) < 1.55) {
           hitTank = tank;
           break;
         }
@@ -565,6 +592,7 @@ export class PhysicsSystem {
         this.effects.splice(i, 1);
       }
     }
+    this.fx.update(dt, this.weather.windLevel);
   }
 
   private resolveWeaponImpact(
@@ -923,23 +951,6 @@ export class PhysicsSystem {
     }
   }
 
-  private spawnMuzzleFlash(pos: THREE.Vector3, colorHex: string): void {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.48, 10, 10),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95 })
-    );
-    mesh.position.copy(pos);
-    this.fxGroup.add(mesh);
-    this.effects.push({
-      mesh,
-      age: 0,
-      maxAge: 0.16,
-      update: (_dt, t) => {
-        mesh.scale.setScalar(1 + t * 2.0);
-        (mesh.material as THREE.MeshBasicMaterial).opacity = 1 - t;
-      },
-    });
-  }
 
   private spawnMiniFlightRing(pos: THREE.Vector3, colorHex: string): void {
     const ring = new THREE.Mesh(
@@ -1000,50 +1011,7 @@ export class PhysicsSystem {
   }
 
   private spawnMushroomCloudFX(pos: THREE.Vector3): void {
-    const group = new THREE.Group();
-    group.position.copy(pos);
-
-    const stemMat = new THREE.MeshBasicMaterial({
-      color: '#f97316',
-      transparent: true,
-      opacity: 0.9,
-    });
-    const capMat = new THREE.MeshBasicMaterial({
-      color: '#ef4444',
-      transparent: true,
-      opacity: 0.92,
-    });
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#fde047',
-      transparent: true,
-      opacity: 0.85,
-    });
-
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.9, 6.5, 16), stemMat);
-    stem.position.y = 3.0;
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(3.4, 18, 14), capMat);
-    cap.scale.set(1.35, 0.72, 1.35);
-    cap.position.y = 6.4;
-    const torus = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.55, 10, 24), ringMat);
-    torus.rotation.x = Math.PI / 2;
-    torus.position.y = 5.2;
-
-    group.add(stem, cap, torus);
-    this.fxGroup.add(group);
-
-    this.effects.push({
-      mesh: group,
-      age: 0,
-      maxAge: 1.05,
-      update: (_dt, t) => {
-        const grow = 0.35 + Math.pow(t, 0.45) * 1.15;
-        group.scale.setScalar(grow);
-        cap.position.y = 6.0 + t * 2.8;
-        stemMat.opacity = (1 - t) * 0.9;
-        capMat.opacity = (1 - t) * 0.92;
-        ringMat.opacity = (1 - t) * 0.85;
-      },
-    });
+    this.fx.mushroomCloud(pos);
   }
 
   private spawnBlackHoleVortexFX(pos: THREE.Vector3, radius: number): void {
@@ -1147,36 +1115,13 @@ export class PhysicsSystem {
   }
 
   private spawnExplosionSphere(pos: THREE.Vector3, maxRadius: number, colorHex: string): void {
-    const group = new THREE.Group();
-    group.position.copy(pos);
-
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 16, 16),
-      new THREE.MeshBasicMaterial({ color: '#fef08a', transparent: true, opacity: 0.95 })
-    );
-    const outer = new THREE.Mesh(
-      new THREE.SphereGeometry(1.25, 16, 16),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.74 })
-    );
-    group.add(core, outer);
-    this.fxGroup.add(group);
-
-    this.effects.push({
-      mesh: group,
-      age: 0,
-      maxAge: 0.54,
-      update: (_dt, t) => {
-        const s = 0.28 + Math.pow(t, 0.45) * maxRadius * 0.68;
-        group.scale.setScalar(s);
-        (core.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t * 1.4);
-        (outer.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - t) * 0.76);
-      },
-    });
+    const onGround = pos.y - this.terrain.getHeightAt(pos.x) < 2.2;
+    this.fx.explosion(pos, Math.max(1.2, maxRadius), colorHex, onGround);
   }
 
   private spawnShockRing(pos: THREE.Vector3, radius: number, colorHex: string): void {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.92, 32),
+      new THREE.RingGeometry(0.84, 0.92, 48),
       new THREE.MeshBasicMaterial({
         color: colorHex,
         transparent: true,
@@ -1227,34 +1172,19 @@ export class PhysicsSystem {
   }
 
   private spawnNapalmFireField(pos: THREE.Vector3, radius: number): void {
-    const group = new THREE.Group();
-    const flames: THREE.Mesh[] = [];
-    for (let i = 0; i < 11; i++) {
-      const fx = pos.x + ((i / 10) - 0.5) * radius * 1.6;
-      const fy = this.terrain.getHeightAt(fx);
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(0.45, 1.5, 7),
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? '#f97316' : '#ef4444',
-          transparent: true,
-          opacity: 0.88,
-        })
-      );
-      cone.position.set(fx, fy + 0.55, (Math.random() - 0.5) * 1.4);
-      group.add(cone);
-      flames.push(cone);
-    }
-    this.fxGroup.add(group);
-
+    const anchor = new THREE.Object3D();
+    this.fxGroup.add(anchor);
+    let budget = 0;
     this.effects.push({
-      mesh: group,
+      mesh: anchor,
       age: 0,
-      maxAge: 1.15,
-      update: (_dt, t) => {
-        flames.forEach((f, idx) => {
-          f.scale.y = (0.7 + Math.sin(t * 22 + idx) * 0.35) * (1 - t * 0.5);
-          (f.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
-        });
+      maxAge: 2.2,
+      update: (dt, t) => {
+        budget += dt * 95 * (1 - t * 0.7);
+        for (; budget > 1; budget--) {
+          const x = pos.x + (Math.random() - 0.5) * radius * 1.8;
+          this.fx.flame(x, this.terrain.getHeightAt(x), 1.25);
+        }
       },
     });
   }
@@ -1289,12 +1219,17 @@ export class PhysicsSystem {
     const group = new THREE.Group();
     const chunks: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
     const geo = new THREE.DodecahedronGeometry(0.2, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: '#57534e', roughness: 0.9 });
-    const sparkMat = new THREE.MeshBasicMaterial({ color: colorHex });
+    const mat = new THREE.MeshStandardMaterial({ color: '#4a4039', roughness: 0.95 });
+    const hotMat = new THREE.MeshStandardMaterial({
+      color: '#2b2622',
+      emissive: colorHex,
+      emissiveIntensity: 0.9,
+    });
 
     for (let i = 0; i < 12; i++) {
-      const m = new THREE.Mesh(geo, i % 3 === 0 ? sparkMat : mat);
+      const m = new THREE.Mesh(geo, i % 4 === 0 ? hotMat : mat);
       m.position.copy(pos);
+      m.scale.set(0.6 + Math.random(), 0.5 + Math.random() * 0.8, 0.6 + Math.random());
       group.add(m);
       chunks.push({
         mesh: m,
@@ -1310,55 +1245,20 @@ export class PhysicsSystem {
     this.effects.push({
       mesh: group,
       age: 0,
-      maxAge: 0.75,
+      maxAge: 1.2,
       update: (dt, t) => {
         for (const c of chunks) {
           c.vel.y += GRAVITY * dt;
           c.mesh.position.addScaledVector(c.vel, dt);
           c.mesh.rotation.x += 6 * dt;
-          c.mesh.scale.setScalar(1 - t * 0.75);
+          if (t > 0.7) c.mesh.scale.multiplyScalar(0.9);
         }
       },
     });
   }
 
   private spawnWaterPlume(pos: THREE.Vector3, isLava: boolean = false): void {
-    const group = new THREE.Group();
-    const drops: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
-    const geo = new THREE.SphereGeometry(0.24, 8, 8);
-    const mat = new THREE.MeshBasicMaterial({
-      color: isLava ? '#fb923c' : '#e0f2fe',
-      transparent: true,
-      opacity: 0.9,
-    });
-
-    for (let i = 0; i < 14; i++) {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.copy(pos);
-      group.add(m);
-      drops.push({
-        mesh: m,
-        vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 9,
-          7 + Math.random() * 11,
-          (Math.random() - 0.5) * 5
-        ),
-      });
-    }
-    this.fxGroup.add(group);
-
-    this.effects.push({
-      mesh: group,
-      age: 0,
-      maxAge: 0.85,
-      update: (dt, t) => {
-        for (const d of drops) {
-          d.vel.y += GRAVITY * dt;
-          d.mesh.position.addScaledVector(d.vel, dt);
-          d.mesh.scale.setScalar(Math.max(0.1, 1 - t));
-        }
-      },
-    });
+    this.fx.splash(pos, isLava);
   }
 
   private dieselSmokeTex: THREE.CanvasTexture | null = null;
